@@ -1,0 +1,8 @@
+/p
+/target/
+.DS_Store
+.projects
+.projects.*
+roots.tsv
+.env
+.env.*

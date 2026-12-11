@@ -1,0 +1,96 @@
+#!/bin/sh
+# Test against an isolated home with a mix of checkouts and plain directories.
+set -eu
+cd "$(dirname "$0")"
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+rustc --edition=2021 -O -D warnings -o "$scratch/p" p.rs
+export PATH="$scratch:$PATH"
+HOME="$(cd "$scratch" && pwd -P)"
+export HOME
+export CODEX_HOME="$HOME/.codex" CLAUDE_CONFIG_DIR="$HOME/.claude"
+# The first registration works without an index or user-specific scan rules.
+mkdir -p "$HOME/Code/Sample Tool"
+test "$(p register "$HOME/Code/Sample Tool")" = "$(printf 'code/sample-tool\t%s' "$HOME/Code/Sample Tool")"
+mv "$HOME/.projects" "$HOME/first-index"
+mkdir -p "$HOME/.config/p"
+printf 'personal\t~/Projects\toffice\nwork\t~/Projects/office\n=office\t~/Projects/office\n' > "$HOME/.config/p/roots.tsv"
+mkdir -p "$HOME/Projects/office" "$HOME/Projects/dashboard" \
+    "$HOME/Projects/office/dashboard" "$HOME/Projects/office/dashboard-wt" \
+    "$HOME/Projects/office/paper-trail" "$HOME/Projects/River Atlas"
+for project in "$HOME"/Projects/* "$HOME"/Projects/office/*; do
+    touch "$project/README.md"
+done
+touch "$HOME/Projects/office/dashboard-wt/.git"
+p scan --dry-run > "$HOME/preview"
+test ! -e "$HOME/.projects"
+p scan > "$HOME/added"
+cmp "$HOME/preview" "$HOME/added"
+test -z "$(p scan)"
+test -z "$(p list | grep dashboard-wt || true)"
+test "$(p path pprtrl)" = "$HOME/Projects/office/paper-trail"
+test "$(p path 'RIVER-atl')" = "$HOME/Projects/River Atlas"
+test "$(p path ra)" = "$HOME/Projects/River Atlas"
+test "$(p work dashboard)" = "$HOME/Projects/office/dashboard"
+test "$(p path personal/dashboard)" = "$HOME/Projects/dashboard"
+expect_failure() {
+    expected=$1
+    shift
+    result=0
+    "$@" > "$HOME/out" 2> "$HOME/err" || result=$?
+    test "$result" -eq "$expected"
+    test ! -s "$HOME/out"
+}
+expect_failure 2 p path dashboard
+expect_failure 1 p path completely-absent
+expect_failure 2 p add dashboard "$HOME"
+mkdir "$HOME/Space & Quotes"
+(cd "$HOME/Space & Quotes" && p add > /dev/null)
+test "$(p path spacequotes)" = "$HOME/Space & Quotes"
+p add 'my"alias' "$HOME/Space & Quotes" > /dev/null
+p find 'my"alias' --json | jq -e '.[0].name == "my\"alias"' > /dev/null
+expect_failure 2 p add 'my"alias' "$HOME"
+p rm 'my"alias'
+test -d "$HOME/Space & Quotes"
+# Multiple agents can register projects at the same time.
+for i in 1 2 3 4 5 6 7 8; do
+    p add "alias-$i" "$HOME" > /dev/null &
+done
+wait
+test "$(p find alias | wc -l | tr -d ' ')" = 8
+# Skill installation is repeatable, with existing files protected.
+sh install-skill.sh
+sh install-skill.sh
+sh install-skill.sh claude
+cmp skills/project-index/SKILL.md "$CODEX_HOME/skills/project-index/SKILL.md"
+cmp skills/project-index/SKILL.md "$CLAUDE_CONFIG_DIR/skills/project-index/SKILL.md"
+mkdir -p "$HOME/other/skills/project-index"
+(CODEX_HOME="$HOME/other"; export CODEX_HOME; expect_failure 1 sh install-skill.sh)
+# Register exactly one new directory, preserving existing shortcuts.
+new="$HOME/Projects/office/Map Notes"
+mkdir -p "$new" "$HOME/Projects/Map Notes" "$HOME/Projects/office/sub/Map Notes"
+touch "$new/README.md" "$HOME/Projects/Map Notes/README.md"
+test "$(p register "$new")" = "$(printf 'work/map-notes\t%s' "$new")"
+cp "$HOME/.projects" "$HOME/saved"
+p register "$new" other-name > /dev/null
+p register "$HOME/Space & Quotes" > /dev/null
+expect_failure 2 p register "$HOME/Projects/office/dashboard-wt"
+expect_failure 2 p register "$HOME/Projects/office/sub/Map Notes"
+expect_failure 1 p register "$HOME/missing"
+cmp "$HOME/saved" "$HOME/.projects"
+test "$(p path work/map-notes)" = "$new"
+p register "$HOME/Projects/Map Notes" > /dev/null
+expect_failure 2 p path map-notes
+p register "$HOME/Projects/office/sub/Map Notes" work/sub-map > /dev/null
+test "$(p path work/sub-map)" = "$HOME/Projects/office/sub/Map Notes"
+p check
+fish --no-config -c 'source p.fish; p ra; and test "$PWD" = "$HOME/Projects/River Atlas"; and p path pprtrl > /dev/null'
+zsh -f -c 'source p.zsh; p ra && [[ "$PWD" == "$HOME/Projects/River Atlas" ]] && p path pprtrl > /dev/null'
+rmdir "$HOME/Space & Quotes"
+expect_failure 1 p path spacequotes
+if p check > /dev/null 2>&1; then exit 1; fi
+printf 'invalid entry\n' >> "$HOME/.projects"
+cp "$HOME/.projects" "$HOME/original"
+expect_failure 2 p add more "$HOME"
+cmp "$HOME/.projects" "$HOME/original"
+echo "All checks passed."

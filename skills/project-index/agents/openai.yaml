@@ -1,0 +1,4 @@
+interface:
+  display_name: "Project Index"
+  short_description: "Register new local projects in the p index"
+  default_prompt: "Use $project-index to register the new project and verify its shortcut."
