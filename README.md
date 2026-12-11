@@ -4,6 +4,28 @@ Jump to a local project by name, even if you forget which folder it lives in.
 `p` is a small Rust executable with Fish and Zsh functions, a plain-text index,
 and an optional skill for coding agents.
 
+## Quick install
+
+You'll need Git, Rust 1.89+ and `~/.local/bin` on your PATH. Check that
+the shortcut `p` is free.
+
+**Copy this line** and run it in Fish or Zsh from the folder where you
+keep your projects.
+
+```sh
+git clone https://github.com/neilberget/project-index.git && cd project-index && sh install.sh && ~/.local/bin/p scan
+```
+
+This creates a `project-index` checkout, installs `p` and indexes projects
+under `~/Projects`, `~/Code` and `~/src` by default. Existing entries are
+preserved. Fish loads the jump command automatically. In Zsh, open a new
+shell or run `source ~/.config/p/p.zsh`.
+
+To update an existing checkout, run `git pull --ff-only && sh install.sh`
+from that directory. The [agent skill](#coding-agents) is optional.
+
+## Try it
+
 ```sh
 p add river-atlas ~/Code/river-atlas
 p ra                         # initials
@@ -15,25 +37,6 @@ p work/dashboard             # pick a specific checkout
 Exact names win. If several directories tie, the interactive shell offers a
 numbered choice. Press Enter to cancel. Scripts can request one unambiguous
 path or a JSON list of matches.
-
-## Install
-
-Use Rust 1.89 or newer on a Unix system. There are no crate dependencies.
-Make sure `~/.local/bin` is on your PATH and the command `p` is available
-for use as a shortcut.
-
-```sh
-git clone https://github.com/neilberget/project-index.git
-cd project-index
-sh install.sh
-p scan --dry-run
-p scan
-```
-
-The installer builds `~/.local/bin/p`, installs a Fish function and completions,
-and adds one source line to `~/.zshrc` for the Zsh function. Fish autoloads
-the function. In an existing Zsh session run `source ~/.config/p/p.zsh`.
-Rerun `sh install.sh` after updating the source.
 
 ## Everyday use
 
@@ -47,6 +50,7 @@ Rerun `sh install.sh` after updating the source.
 | `p list` | List every name and absolute path |
 | `p rm maps` | Remove only that exact shortcut |
 | `p check` | Report missing directories |
+| `p scan --dry-run` | Preview new entries without writing the index |
 | `p scan` | Add previously unindexed directories under configured roots |
 
 ## Coding agents
@@ -82,6 +86,10 @@ prints the path for `p QUERY`. Only a shell function can change your
 current directory.
 
 ## Local files
+
+The [installer](install.sh) compiles `~/.local/bin/p` without crate
+dependencies, installs a Fish function and completions, and adds one
+source line to `~/.zshrc` for the Zsh function.
 
 `~/.projects` holds one name and path per line, separated by a literal tab.
 Paths may be absolute or start with `~/`. Lines starting with `#` are
