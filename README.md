@@ -27,6 +27,30 @@ To update an existing checkout, run `git pull --ff-only && sh install.sh`
 from that directory, then open a new shell to load the updated function.
 The [agent skill](#coding-agents) is optional.
 
+## Install with an AI agent
+
+Copy this prompt into Codex or Claude Code on the machine where you keep
+your projects. The skill helps your agent index new projects as you go.
+
+```text
+Install Project Index (p) and its companion skill for my user account.
+
+1. Check for Git, Rust 1.89 or newer, and Fish or Zsh. If p is
+   already used for something else, ask before replacing it.
+2. Clone https://github.com/neilberget/project-index.git into
+   ~/Projects/project-index or reuse my existing checkout. Keep it
+   in place because the skill links to it.
+3. From the checkout, run sh install.sh and make sure ~/.local/bin
+   is on my shell's PATH.
+4. Run sh install-skill.sh codex for Codex or sh install-skill.sh claude
+   for Claude Code. If both agents are installed, run both commands.
+5. Run ~/.local/bin/p scan to index my projects. Verify the skill
+   links and test a project jump in a fresh Fish or Zsh session.
+
+Tell me which sessions to restart and give me a working p command
+for one of my projects.
+```
+
 ## Try it
 
 Run **`p`** to browse the whole index with recently visited projects
