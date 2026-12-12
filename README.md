@@ -39,10 +39,11 @@ The rest are grouped by the part before the first slash, such as `work/`
 or `personal/`. Once you type, matches appear in search order and the
 prefix colors stay the same. Set `NO_COLOR=1` to turn off colors.
 
-The picker fits the pane when it opens. Taller panes show more rows
-and can wrap the selected description onto a second line. Wider panes
-show paths and descriptions side by side. When the selected path is
-hidden or shortened, look below the list for more of it.
+Resize the pane while browsing to see more rows or show paths and
+descriptions side by side. The picker redraws automatically and keeps
+your search and selection. If the pane gets too small, enlarge it to
+resume. The picker uses the terminal's alternate screen so the shell
+and its scrollback are still there when you leave.
 
 You can also start with a query directly.
 
@@ -215,6 +216,6 @@ project anywhere.
 Run `sh test.sh` with Fish, Zsh, jq and Expect installed. The suite uses a
 temporary home to test lookups, concurrent writers, skill installation and
 project registration. It runs both shells in a pseudo-terminal to check
-inline filtering, recent jumps, description search, remembered choices,
-section navigation, narrow and wide layouts, cancellation and terminal
+live filtering, recent jumps, description search, remembered choices,
+section navigation, live resizing, narrow and wide layouts and terminal
 restoration.

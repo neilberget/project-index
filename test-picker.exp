@@ -19,7 +19,7 @@ proc see {text} {
     }
 }
 proc start {shell {query ""}} {
-    global spawn_id env
+    global spawn_id env slave
     set env(PICK_QUERY) $query
     # On macOS, restoring canonical mode sets PENDIN until the next read.
     # Read one normal line before comparing the original terminal settings.
@@ -50,6 +50,13 @@ proc start {shell {query ""}} {
             printf "done=%d:%s\n" "$code" "$PWD"
         }
     }
+    set slave $spawn_out(slave,name)
+}
+proc resize {rows columns} {
+    global slave
+    stty rows $rows columns $columns < $slave
+    # A resize alone must trigger a fresh frame, without sending a key.
+    see "\033\[H\033\[J"
 }
 proc highlighted {index name} {
     see [format "▸ %2d  %s" $index $name]
@@ -234,7 +241,59 @@ see "~/item12"
 see "Last numbered project"
 see "Search > item"
 send -- "\033"
-see "\033\[14A\033\[J"
+see "\033\[?1049l"
+finish 1 [pwd]
+
+# Preserve an in-progress number and scroll position while resizing. A tiny
+# pane pauses the picker, and the search and selection reappear on expansion.
+set stty_init "rows 7 columns 44"
+start zsh item
+see "\033\[?1049h"
+see "Search > item"
+send -- "12"
+highlighted 12 item12
+see "Pick 12"
+see "Search > item"
+resize 28 140
+see "item01"
+highlighted 12 item12
+see "~/item12"
+see "Last numbered project"
+see "Pick 12"
+see "Search > item"
+resize 2 12
+see "Resize pane"
+resize 7 44
+highlighted 12 item12
+see "Pick 12"
+see "Search > item"
+send -- "\003"
+see "\033\[?1049l"
+finish 1 [pwd]
+
+# Live filtering stays editable through width-only and height-only changes.
+set stty_init "rows 12 columns 80"
+start fish
+see "Search > "
+send -- "item1"
+see "Search > item1"
+send -- "\033\[B"
+highlighted 2 item11
+see "Search > item1"
+resize 12 140
+highlighted 2 item11
+see "Search > item1"
+resize 4 140
+highlighted 2 item11
+see "Search > item1"
+resize 12 80
+highlighted 2 item11
+see "Search > item1"
+send -- "2"
+highlighted 1 item12
+see "Search > item12"
+send -- "\033"
+see "\033\[?1049l"
 finish 1 [pwd]
 
 # Heading rows never count toward selection. Cycle through the sections,
@@ -278,8 +337,7 @@ see "Search > sprint"
 send -- "\003"
 finish 1 [pwd]
 
-# A wrapped description takes an extra line. Cancelling clears the heading,
-# both lines of the match, the selected path and the status above the prompt.
+# A wrapped description takes an extra line. Cancelling restores the shell.
 set stty_init "rows 12 columns 34"
 start fish
 see "Search > "
@@ -289,6 +347,6 @@ see "for the pantry"
 see "~/grove"
 see "Search > planting"
 send -- "\003"
-see "\033\[5A\033\[J"
+see "\033\[?1049l"
 finish 1 [pwd]
 puts "Interactive picker checks passed."

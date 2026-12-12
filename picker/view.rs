@@ -1,6 +1,7 @@
-//! Inline picker layout. All indices refer to projects, never to heading lines.
-use super::{group, short, Entry, Search, Terminal};
+//! Picker layout. All indices refer to projects, never to heading lines.
+use super::{group, short, Entry, Search, Size};
 use std::fmt::Write;
+use std::path::Path;
 use std::{env, ops::Range};
 
 const RESET: &str = "\x1b[0m";
@@ -31,7 +32,7 @@ pub(super) struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    pub fn new(term: &Terminal, entries: &'a [Entry]) -> Self {
+    pub fn new(term: Size, entries: &'a [Entry]) -> Self {
         // Assign colors from the full index, so filtering and recency don't
         // change the color of a prefix.
         let mut groups: Vec<_> = entries
@@ -109,7 +110,19 @@ impl<'a> View<'a> {
             }
         }
 
-        // Measure the entire result set once, so columns stay put on scroll.
+        self.measure(choices, search.home);
+    }
+
+    pub fn resize(&mut self, size: Size, choices: &[&Entry], home: &Path) {
+        self.height = size.height;
+        if self.width != size.width - 1 {
+            self.width = size.width - 1;
+            self.measure(choices, home);
+        }
+    }
+
+    // Measure the entire result set once, so columns stay put on scroll.
+    fn measure(&mut self, choices: &[&Entry], home: &Path) {
         self.numbers = choices.len().to_string().len().max(2);
         let space = self.width.saturating_sub(self.numbers + 4);
         let longest = choices.iter().map(|e| cells(&e.name)).max().unwrap_or(0);
@@ -123,7 +136,7 @@ impl<'a> View<'a> {
         } else if rest >= 68 && choices.iter().any(|e| !e.description.is_empty()) {
             let longest_path = choices
                 .iter()
-                .map(|e| cells(&short(search.home, &e.path)))
+                .map(|e| cells(&short(home, &e.path)))
                 .max()
                 .unwrap();
             let longest_desc = choices.iter().map(|e| cells(&e.description)).max().unwrap();
@@ -276,12 +289,7 @@ impl<'a> View<'a> {
             let summary =
                 self.height >= 9 && self.description == 0 && !entry.description.is_empty();
             let wrapped = !self.wrap(entry).1.is_empty();
-            // Keep the invoking shell prompt visible except on tiny terminals.
-            let budget = self.height
-                - 2
-                - usize::from(self.height >= 7)
-                - usize::from(detail)
-                - usize::from(summary || wrapped);
+            let budget = self.height - 2 - usize::from(detail) - usize::from(summary || wrapped);
             let headings = self.height >= 7 && self.width >= 26;
             let visible = self.window(selected, count, budget, headings);
             for i in visible {

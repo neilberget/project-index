@@ -141,14 +141,76 @@ fn stty(args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-pub struct Terminal {
-    saved: String,
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Size {
     height: usize,
     width: usize,
 }
 
+impl Size {
+    fn usable(self) -> bool {
+        self.height >= 3 && self.width >= 15
+    }
+
+    fn initial() -> Option<Self> {
+        let mut size = window_size().or_else(|| {
+            let text = stty(&["size"])?;
+            let mut dims = text.split_whitespace();
+            Some(Size {
+                height: dims.next()?.parse().ok()?,
+                width: dims.next()?.parse().ok()?,
+            })
+        })?;
+        // Some pseudo-terminals report 0x0 until the first window resize.
+        if size.height == 0 {
+            size.height = 24;
+        }
+        if size.width == 0 {
+            size.width = 80;
+        }
+        size.usable().then_some(size)
+    }
+}
+
+// Check the tty on the existing input timeout. No child process per poll, and
+// this works even when the shell capturing stdout receives SIGWINCH alone.
+fn window_size() -> Option<Size> {
+    use std::ffi::c_int;
+    use std::os::fd::AsRawFd;
+
+    #[cfg(all(target_os = "linux", target_env = "musl"))]
+    type Request = c_int;
+    #[cfg(not(all(target_os = "linux", target_env = "musl")))]
+    type Request = std::ffi::c_ulong;
+    unsafe extern "C" {
+        fn ioctl(fd: c_int, request: Request, ...) -> c_int;
+    }
+    let tiocgwinsz: Request = match (env::consts::OS, env::consts::ARCH) {
+        ("macos" | "freebsd" | "openbsd" | "netbsd" | "dragonfly", _)
+        | ("linux", "powerpc" | "powerpc64" | "mips" | "mips64" | "sparc" | "sparc64") => {
+            0x40087468
+        }
+        ("linux", _) => 0x5413,
+        _ => return None,
+    };
+    let mut size = [0u16; 4];
+    // SAFETY: TIOCGWINSZ writes a struct winsize (four unsigned shorts:
+    // rows, columns, x pixels, y pixels) into this live, aligned buffer.
+    let result = unsafe { ioctl(io::stdin().as_raw_fd(), tiocgwinsz, size.as_mut_ptr()) };
+    (result == 0).then_some(Size {
+        height: size[0] as usize,
+        width: size[1] as usize,
+    })
+}
+
+pub struct Terminal {
+    saved: String,
+    size: Size,
+}
+
 impl Drop for Terminal {
     fn drop(&mut self) {
+        let _ = io::stderr().write_all(b"\x1b[?1049l");
         let _ = stty(&[&self.saved]);
     }
 }
@@ -158,31 +220,17 @@ impl Terminal {
         if env::var("TERM").as_deref() == Ok("dumb") || !io::stdin().is_terminal() {
             return None;
         }
-        let size = stty(&["size"])?;
-        let mut dims = size.split_whitespace();
-        // Some pseudo-terminals report 0x0 until the first window resize.
-        let height = match dims.next()?.parse().ok()? {
-            0 => 24,
-            n => n,
-        };
-        let width = match dims.next()?.parse().ok()? {
-            0 => 80,
-            n => n,
-        };
-        if height < 3 || width < 15 {
-            return None;
-        }
+        let size = Size::initial()?;
         let saved = stty(&["-g"])?;
-        let terminal = Self {
-            saved,
-            height,
-            width,
-        };
         // Read Ctrl-C as a key so normal cancellation restores the terminal.
         // A 100ms timeout distinguishes a lone Esc from an arrow sequence.
         stty(&[
             "-icanon", "-echo", "-isig", "-ixon", "min", "0", "time", "1",
         ])?;
+        // On the normal screen a narrower pane can reflow the old list into
+        // scrollback, where cursor movement can no longer erase it.
+        let terminal = Self { saved, size };
+        io::stderr().write_all(b"\x1b[?1049h").ok()?;
         Some(terminal)
     }
 
@@ -217,37 +265,50 @@ impl Terminal {
     ) -> io::Result<Option<usize>> {
         let mut numbered = !search.query.is_empty();
         let mut selected = 0usize;
-        let mut view = View::new(self, search.entries);
+        let mut size = self.size;
+        let mut view = View::new(size, search.entries);
         view.update(choices, search);
         let mut digits = String::new();
         let mut input = io::stdin().lock();
         let mut out = io::stderr().lock();
         let mut frame = String::new();
         loop {
+            frame.clear();
+            frame.push_str("\x1b[H\x1b[J");
             let count = choices.len();
-            view.draw(&mut frame, choices, selected, search, &digits);
+            if size.usable() {
+                view.draw(&mut frame, choices, selected, search, &digits);
+            } else {
+                frame.extend("Resize pane".chars().take(size.width - 1));
+            }
             out.write_all(frame.as_bytes())?;
             out.flush()?;
 
-            // Include section headings and optional detail lines in the redraw.
-            let lines = frame.matches('\n').count();
-            frame.clear();
-            frame.push_str(&format!("\r\x1b[{lines}A\x1b[J"));
-            let key = match read_key(&mut input) {
-                Ok(Key::Enter) if count == 0 => continue,
-                other => other,
+            let key = loop {
+                let key = read_key(&mut input)?;
+                if let Some(new) =
+                    window_size().filter(|s| s.width > 0 && s.height > 0 && *s != size)
+                {
+                    size = new;
+                    if size.usable() {
+                        view.resize(size, choices, search.home);
+                    }
+                    break key;
+                }
+                if !matches!(key, Key::Idle) {
+                    break key;
+                }
             };
-            if matches!(key, Ok(Key::Cancel | Key::Enter) | Err(_)) {
-                out.write_all(frame.as_bytes())?;
-                out.flush()?;
-            }
-            match key? {
+            match key {
+                Key::Cancel => return Ok(None),
+                Key::Idle => continue,
+                _ if !size.usable() => continue,
                 Key::Up if count > 0 => selected = (selected + count - 1) % count,
                 Key::Down if count > 0 => selected = (selected + 1) % count,
                 Key::Group { back } if count > 0 => {
                     selected = view.jump_group(selected, back);
                 }
-                Key::Cancel => return Ok(None),
+                Key::Enter if count == 0 => continue,
                 Key::Enter if digits.is_empty() => return Ok(Some(selected)),
                 Key::Enter => return Ok(number(&digits, count)),
                 Key::Char(c) if numbered && c.is_ascii_digit() => {
@@ -323,6 +384,7 @@ impl<'a> Search<'a, '_> {
 }
 
 enum Key {
+    Idle,
     Up,
     Down,
     Group { back: bool },
@@ -336,7 +398,9 @@ enum Key {
 
 fn read_key(input: &mut impl Read) -> io::Result<Key> {
     let mut b = [0u8; 1];
-    while input.read(&mut b)? == 0 {}
+    if input.read(&mut b)? == 0 {
+        return Ok(Key::Idle);
+    }
     Ok(match b[0] {
         b'\r' | b'\n' => Key::Enter,
         3 | 4 | 26 => Key::Cancel,
