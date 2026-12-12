@@ -33,6 +33,17 @@ immediately. **Backspace** edits the search and **Ctrl+U** clears it.
 Use **↑** and **↓** to move the highlight, then **Enter** to jump.
 Even a single match waits for Enter. **Esc** or **Ctrl+C** cancels.
 
+While browsing, **Tab** and **Shift+Tab** jump between sections. After
+Recent, shortcuts without a prefix appear together under Ungrouped.
+The rest are grouped by the part before the first slash, such as `work/`
+or `personal/`. Once you type, matches appear in search order and the
+prefix colors stay the same. Set `NO_COLOR=1` to turn off colors.
+
+The picker fits the pane when it opens. Taller panes show more rows
+and can wrap the selected description onto a second line. Wider panes
+show paths and descriptions side by side. When the selected path is
+hidden or shortened, look below the list for more of it.
+
 You can also start with a query directly.
 
 ```sh
@@ -205,4 +216,5 @@ Run `sh test.sh` with Fish, Zsh, jq and Expect installed. The suite uses a
 temporary home to test lookups, concurrent writers, skill installation and
 project registration. It runs both shells in a pseudo-terminal to check
 inline filtering, recent jumps, description search, remembered choices,
-navigation, cancellation and terminal restoration.
+section navigation, narrow and wide layouts, cancellation and terminal
+restoration.

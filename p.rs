@@ -29,8 +29,8 @@ p — project shortcuts for Fish, Zsh and scripts
 
 ~/.projects holds tab-separated names, directories and optional descriptions.
 Use --desc 'Short description' with add or register to search by purpose.
-Bare p shows recent jumps first. Keep typing in any picker to narrow the
-search. Use ↑/↓ to move, Enter to open, Esc to cancel, Ctrl+U to clear.
+Bare p shows recent jumps first. Tab and Shift+Tab move between groups.
+Type to filter. Use ↑/↓ to move, Enter to open, Esc to cancel, Ctrl+U to clear.
 With a query argument, numbers select rows until you edit the search.
 Your last pick for each query is highlighted first next time.
 For agents use p path QUERY. It exits 1 for missing, 2 for ambiguous or invalid.

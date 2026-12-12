@@ -6,6 +6,8 @@ if {![info exists env(PICKER_TEST_HOME)] || $env(PICKER_TEST_HOME) ne $env(HOME)
 set timeout 4
 set stty_init "rows 24 columns 100"
 set env(TERM) xterm-256color
+unset -nocomplain env(NO_COLOR)
+match_max -d 32768
 log_user 0
 proc see {text} {
     global spawn_id
@@ -50,7 +52,7 @@ proc start {shell {query ""}} {
     }
 }
 proc highlighted {index name} {
-    see [format "\033\[7m> %2d  %s" $index $name]
+    see [format "▸ %2d  %s" $index $name]
 }
 proc finish {code path} {
     global spawn_id
@@ -128,9 +130,9 @@ file rename "$env(HOME)/moved" "$env(HOME)/quartz"
 
 # Bare p shows all entries immediately. Typing q is input, and even one
 # remaining match waits for Enter. An invalid search can be edited in place.
-set stty_init "rows 24 columns 100"
+set stty_init "rows 24 columns 86"
 start fish
-see "1/$env(PICKER_LIST_COUNT)  "
+see "1/$env(PICKER_LIST_COUNT)\033\[0m"
 see "Search > "
 send -- "q"
 see "Search > q"
@@ -138,7 +140,7 @@ send -- "u"
 highlighted 1 quartz
 see "Search > qu"
 send -- "ic"
-see "1/1  "
+see "1/1\033\[0m"
 see "Search > quic"
 send -- "x"
 see "No matches"
@@ -146,7 +148,7 @@ send -- "\033\[B\r\177"
 highlighted 1 quick
 see "Search > quic"
 send -- "\025"
-see "1/$env(PICKER_LIST_COUNT)  "
+see "1/$env(PICKER_LIST_COUNT)\033\[0m"
 send -- "qu"
 see "Search > qu"
 send -- "\033\[B"
@@ -164,7 +166,7 @@ start zsh
 see "Search > "
 send -- "item1"
 # The fuzzy match item01 follows the three prefix matches.
-see "1/4  "
+see "1/4\033\[0m"
 see "Search > item1"
 send -- "2"
 highlighted 1 item12
@@ -182,9 +184,11 @@ finish 0 "$env(HOME)/quartz"
 start fish quick
 finish 0 "$env(HOME)/quick"
 start zsh
+see "Recent"
 highlighted 1 quick
 see "Sprint stopwatch"
-see " 2  quartz"
+see " 2\033\[0m  quartz"
+see "Ungrouped"
 see "~/quick"
 see "Search > "
 send -- "\033"
@@ -195,7 +199,7 @@ start fish qu
 highlighted 1 quail
 see "Search > qu"
 send -- "ai"
-see "1/1  "
+see "1/1\033\[0m"
 see "Search > quai"
 send -- "\r"
 finish 0 "$env(HOME)/quail"
@@ -207,7 +211,7 @@ send -- "\177"
 see "Search > q"
 send -- "\025"
 highlighted 1 quail
-see "1/$env(PICKER_LIST_COUNT)  "
+see "1/$env(PICKER_LIST_COUNT)\033\[0m"
 send -- "sprint"
 see "Search > sprint"
 send -- "\r"
@@ -217,5 +221,74 @@ finish 0 "$env(HOME)/quick"
 start fish qu
 highlighted 1 quail
 send -- "\033"
+finish 1 [pwd]
+
+# All 12 matches fit on the first screen in a tall pane. The wide layout
+# includes the directory on the same row as a project's description.
+set stty_init "rows 28 columns 140"
+start zsh item
+see "Matches"
+highlighted 1 item10
+see "item12"
+see "~/item12"
+see "Last numbered project"
+see "Search > item"
+send -- "\033"
+see "\033\[14A\033\[J"
+finish 1 [pwd]
+
+# Heading rows never count toward selection. Cycle through the sections,
+# wrap at the end, and go back from the first to the last.
+set stty_init "rows 11 columns 76"
+start fish
+see "\033\[33m"
+see "Recent"
+highlighted 1 quick
+see "Search > "
+send -- "\t"
+see "Ungrouped"
+highlighted 5 alias-1
+send -- "\t"
+see "\033\[34m"
+see "personal"
+see "personal/dashboard"
+send -- "\t"
+see "\033\[36m"
+see "work"
+see "work/dashboard"
+send -- "\t"
+highlighted 1 quick
+send -- "\033\[Z"
+see "work/dashboard"
+send -- "\003"
+finish 1 [pwd]
+
+# In a narrow monochrome terminal the selected project still has a marker,
+# description and path. Filtering shrinks the frame before cancellation.
+set env(NO_COLOR) 1
+set stty_init "rows 12 columns 31"
+start zsh
+see "\033\[7m"
+highlighted 1 quick
+see "Sprint stopwatch"
+see "~/quick"
+see "Search > "
+send -- "sprint"
+see "Search > sprint"
+send -- "\003"
+finish 1 [pwd]
+
+# A wrapped description takes an extra line. Cancelling clears the heading,
+# both lines of the match, the selected path and the status above the prompt.
+set stty_init "rows 12 columns 34"
+start fish
+see "Search > "
+send -- "planting"
+see "Planting calendar"
+see "for the pantry"
+see "~/grove"
+see "Search > planting"
+send -- "\003"
+see "\033\[5A\033\[J"
 finish 1 [pwd]
 puts "Interactive picker checks passed."

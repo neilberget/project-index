@@ -6,6 +6,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::{env, fs};
 
+mod view;
+use view::View;
+
 pub(super) const PICKS: &str = ".local/state/p/picks.tsv";
 const MAX_PICKS: usize = 256;
 
@@ -203,86 +206,33 @@ impl Terminal {
         } else {
             promote(&search.history, &search.query, &mut choices);
         }
-        let selected = self.pick(home, &mut choices, &mut search)?;
+        let selected = self.pick(&mut choices, &mut search)?;
         Ok(selected.map(|i| (choices[i], search.query)))
     }
 
     fn pick<'a>(
         &self,
-        home: &Path,
         choices: &mut Vec<&'a Entry>,
         search: &mut Search<'a, '_>,
     ) -> io::Result<Option<usize>> {
         let mut numbered = !search.query.is_empty();
         let mut selected = 0usize;
-        let mut first = 0usize;
+        let mut view = View::new(self, search.entries);
+        view.update(choices, search);
         let mut digits = String::new();
         let mut input = io::stdin().lock();
         let mut out = io::stderr().lock();
         let mut frame = String::new();
         loop {
             let count = choices.len();
-            let detail = self.height >= 5
-                && choices
-                    .get(selected)
-                    .is_some_and(|e| !e.description.is_empty());
-            let rows = count.min(8).min(self.height - 2 - usize::from(detail));
-            // Moving off a described row can make the viewport one row taller.
-            first = first.clamp(
-                (selected + 1).saturating_sub(rows.max(1)),
-                selected.min(count - rows),
-            );
-            let visible = &choices[first..first + rows];
-            let name_width = visible
-                .iter()
-                .map(|e| e.name.chars().count())
-                .max()
-                .unwrap_or(0)
-                .min(self.width / 2);
-            let number_width = count.to_string().len().max(2);
-            for (offset, e) in visible.iter().enumerate() {
-                let i = first + offset;
-                let marker = if i == selected { ">" } else { " " };
-                let line = format!(
-                    "{marker} {:>number_width$}  {:<name_width$}  {}",
-                    i + 1,
-                    e.name,
-                    if e.description.is_empty() {
-                        short(home, &e.path)
-                    } else {
-                        e.description.clone()
-                    }
-                );
-                if i == selected {
-                    frame.push_str("\x1b[7m")
-                }
-                frame.push_str(clip(&line, self.width - 1));
-                frame.push_str("\x1b[0m\r\n");
-            }
-            if detail {
-                frame.push_str(clip(&short(home, &choices[selected].path), self.width - 1));
-                frame.push_str("\r\n");
-            }
-            let prompt = if count == 0 {
-                "No matches  Backspace to edit  Esc cancel".to_owned()
-            } else if digits.is_empty() {
-                format!(
-                    "{}/{}  ↑↓ move  Enter open  Esc cancel",
-                    selected + 1,
-                    count
-                )
-            } else {
-                format!("Pick {digits}  Enter open  Esc cancel")
-            };
-            frame.push_str(clip(&prompt, self.width - 1));
-            frame.push_str("\r\nSearch > ");
-            frame.push_str(tail(&search.query, self.width - 10));
+            view.draw(&mut frame, choices, selected, search, &digits);
             out.write_all(frame.as_bytes())?;
             out.flush()?;
 
-            // Clear exactly the previous frame, even as the result count changes.
+            // Include section headings and optional detail lines in the redraw.
+            let lines = frame.matches('\n').count();
             frame.clear();
-            frame.push_str(&format!("\r\x1b[{}A\x1b[J", rows + 1 + usize::from(detail)));
+            frame.push_str(&format!("\r\x1b[{lines}A\x1b[J"));
             let key = match read_key(&mut input) {
                 Ok(Key::Enter) if count == 0 => continue,
                 other => other,
@@ -294,11 +244,14 @@ impl Terminal {
             match key? {
                 Key::Up if count > 0 => selected = (selected + count - 1) % count,
                 Key::Down if count > 0 => selected = (selected + 1) % count,
+                Key::Group { back } if count > 0 => {
+                    selected = view.jump_group(selected, back);
+                }
                 Key::Cancel => return Ok(None),
                 Key::Enter if digits.is_empty() => return Ok(Some(selected)),
                 Key::Enter => return Ok(number(&digits, count)),
                 Key::Char(c) if numbered && c.is_ascii_digit() => {
-                    if digits.len() <= number_width {
+                    if digits.len() <= count.to_string().len().max(2) {
                         digits.push(c)
                     }
                     if let Some(i) = number(&digits, count) {
@@ -323,12 +276,16 @@ impl Terminal {
                     numbered = false;
                     *choices = search.results();
                     selected = 0;
-                    first = 0;
+                    view.update(choices, search);
                 }
             }
             digits.clear();
         }
     }
+}
+
+fn group(entry: &Entry) -> &str {
+    entry.name.split_once('/').map_or("", |(prefix, _)| prefix)
 }
 
 struct Search<'a, 'h> {
@@ -355,6 +312,9 @@ impl<'a> Search<'a, '_> {
                     choices[front..=front + i].rotate_right(1);
                 }
             }
+            // Keep the recent prefix intact and collect ungrouped shortcuts
+            // together. The stable sort retains alphabetical order per group.
+            choices[recent.len()..].sort_by_key(|entry| group(entry));
         } else {
             promote(&self.history, query, &mut choices);
         }
@@ -362,33 +322,10 @@ impl<'a> Search<'a, '_> {
     }
 }
 
-// Keep the end of a long query visible next to the cursor.
-fn tail(s: &str, mut columns: usize) -> &str {
-    for (i, ch) in s.char_indices().rev() {
-        let width = if ch.is_ascii() { 1 } else { 2 };
-        if width > columns {
-            return &s[i + ch.len_utf8()..];
-        }
-        columns -= width;
-    }
-    s
-}
-
-// Reserve two columns for non-ASCII glyphs so wide text cannot wrap the menu.
-fn clip(s: &str, mut columns: usize) -> &str {
-    for (i, ch) in s.char_indices() {
-        let width = if ch.is_ascii() { 1 } else { 2 };
-        if width > columns {
-            return &s[..i];
-        }
-        columns -= width;
-    }
-    s
-}
-
 enum Key {
     Up,
     Down,
+    Group { back: bool },
     Enter,
     Cancel,
     Char(char),
@@ -403,6 +340,7 @@ fn read_key(input: &mut impl Read) -> io::Result<Key> {
     Ok(match b[0] {
         b'\r' | b'\n' => Key::Enter,
         3 | 4 | 26 => Key::Cancel,
+        b'\t' => Key::Group { back: false },
         21 => Key::Clear,
         8 | 127 => Key::Backspace,
         c @ 32..=126 => Key::Char(c.into()),
@@ -432,6 +370,7 @@ fn read_key(input: &mut impl Read) -> io::Result<Key> {
             match b[0] {
                 b'A' => Key::Up,
                 b'B' => Key::Down,
+                b'Z' => Key::Group { back: true },
                 _ => Key::Ignore,
             }
         }
