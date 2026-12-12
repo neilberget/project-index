@@ -1,6 +1,6 @@
 p() {
     case "${1-}" in
-        add|register|rm|scan|check|list|ls|find|path|help|-*) command p "$@"; return $? ;;
+        add|register|describe|rm|scan|check|list|ls|find|path|help|-*) command p "$@"; return $? ;;
     esac
     local dest mode=path
     if [[ -o interactive ]]; then
@@ -10,5 +10,9 @@ p() {
         return $?
     fi
     dest="$(command p "$mode" "$@")" || return $?
-    builtin cd -- "$dest"
+    builtin cd -- "$dest" || return $?
+    if [[ -o interactive ]]; then
+        command p --visited "$dest"
+    fi
+    return 0
 }

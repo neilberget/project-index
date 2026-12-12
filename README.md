@@ -22,11 +22,13 @@ preserved. Fish loads the jump command automatically. In Zsh, open a new
 shell or run `source ~/.config/p/p.zsh`.
 
 To update an existing checkout, run `git pull --ff-only && sh install.sh`
-from that directory. The [agent skill](#coding-agents) is optional.
+from that directory, then open a new shell to load the updated function.
+The [agent skill](#coding-agents) is optional.
 
 ## Try it
 
-Run **`p`** on its own to browse the whole index. Type to filter matches
+Run **`p`** to browse the whole index with recently visited projects
+first. Press Enter to jump straight to the last one, or type to filter
 immediately. **Backspace** edits the search and **Ctrl+U** clears it.
 Use **↑** and **↓** to move the highlight, then **Enter** to jump.
 Even a single match waits for Enter. **Esc** or **Ctrl+C** cancels.
@@ -41,14 +43,34 @@ p find atlas                 # show matches
 p work/dashboard             # pick a specific checkout
 ```
 
-With `p QUERY`, exact names win. If several directories tie, you can use
-the arrows or type a row number and press Enter. In the live search
-opened by bare `p`, digits are part of your query.
+With `p QUERY`, exact names win. If several directories tie, the picker
+opens with your query filled in. For example, run `p qu` and keep typing
+to narrow the list, or press Backspace to broaden it. You can also type
+a row number and press Enter. Once you edit the query, digits become
+search text just as they do with bare `p`.
 
 The last directory you chose for that query appears first and highlighted
 next time. For example, choose the second result for `p qu` once, then
 run `p qu` and press Enter to return there. Choosing a different result
-changes the default. Scripts and `p find` keep their original ordering.
+changes the default. If you edit the query, the pick is saved under the
+final search text. Scripts and `p find` keep their original ordering.
+
+## Search by purpose
+
+Give a project a short description so you can find it without remembering
+its name. Try these commands from inside a project.
+
+```sh
+p add --desc "Family meal planner"
+p meal                       # jump by description
+p find planner family        # words can appear in any order
+```
+
+Use `p describe NAME` to read the current description, `p describe NAME "New text"`
+to change it or `p describe NAME ""` to clear it. Use the full shortcut if
+two projects share a name. Descriptions are single lines without tabs.
+Matches ignore case and require every search word. Exact names, prefixes,
+initials and contiguous name matches rank ahead of description matches.
 
 ## Everyday use
 
@@ -59,7 +81,8 @@ changes the default. Scripts and `p find` keep their original ordering.
 | `p add` | Register the current directory by its folder name |
 | `p add maps` | Give this directory another shortcut |
 | `p add maps ~/Code/atlas` | Assign a shortcut to a specific directory |
-| `p list` | List every name and absolute path |
+| `p describe maps "Offline trail atlas"` | Make a shortcut searchable by purpose |
+| `p list` | Show names, paths and available descriptions |
 | `p rm maps` | Remove only that exact shortcut |
 | `p check` | Report missing directories |
 | `p scan --dry-run` | Preview new entries without writing the index |
@@ -68,9 +91,9 @@ changes the default. Scripts and `p find` keep their original ordering.
 ## Coding agents
 
 The optional [project-index skill](skills/project-index/SKILL.md) instructs
-agents to register lasting projects after creating or cloning them, skip
-temporary worktrees and verify the resulting shortcut. Link it for the
-agents you use.
+agents to register lasting projects after creating or cloning them, add
+short descriptions when the purpose is clear, skip temporary worktrees
+and verify the shortcut. Link it for the agents you use.
 
 ```sh
 sh install-skill.sh codex
@@ -83,14 +106,19 @@ discovery. Automatic selection depends on the agent. You can also request
 `$project-index` explicitly in Codex.
 
 ```sh
-p register "$PWD"             # reuse the existing shortcut or create one
+p register "$PWD" --desc "Offline trail atlas"
 p path work/dashboard         # one absolute path, no prompt
-p find dashboard --json       # array of {name, path} objects
+p find dashboard --json       # array of {name, path, description} objects
 ```
 
 `p register DIR [NAME]` prints the saved name and absolute path separated
 by a tab. It reuses an existing mapping for the same directory even if its
-name differs. To add a second name on purpose, use `p add NAME DIR`.
+name differs. With `--desc`, it fills in a missing description and preserves
+any existing text. To add a second name on purpose, use `p add NAME DIR`.
+
+Piped `p list` and `p find` output keeps the original two columns, name
+and path. Use `--json` for descriptions. An empty string means the shortcut
+has no description.
 
 `p path` exits with status 1 for a missing project and 2 for ambiguity or
 invalid input. Diagnostics go to stderr. The standalone executable also
@@ -104,14 +132,21 @@ dependencies, installs a Fish function and completions, and adds one
 source line to `~/.zshrc` for the Zsh function.
 
 The interactive picker uses `stty` and falls back to line input and
-numbered choices on basic terminals. It remembers up to 256 recent queries in
-`~/.local/state/p/picks.tsv`. Delete that file to reset your picks.
-Only interactive choices update it. `p path` still reports ambiguous names.
+numbered choices on basic terminals. It keeps two local history files.
 
-`~/.projects` holds one name and path per line, separated by a literal tab.
-Paths may be absolute or start with `~/`. Lines starting with `#` are
-comments. The CLI locks writes and atomically replaces the file. Lookups
-read the index and check just the selected directory.
+- `~/.local/state/p/recent` holds the last 32 distinct project directories
+  visited through the interactive Fish or Zsh function. A successful jump
+  counts even when the name resolved immediately.
+- `~/.local/state/p/picks.tsv` remembers the chosen directory for up to
+  256 queries. Earlier picks can also seed the recent list after upgrading.
+
+Delete both files to reset history. `p path`, `p find` and noninteractive
+shells leave history alone.
+
+`~/.projects` holds a name, path and optional description per line, separated
+by literal tabs. Existing two-column entries work unchanged. Paths may be
+absolute or start with `~/`. Lines starting with `#` are comments. The CLI
+locks writes and atomically replaces the file.
 
 By default, `p scan` looks one level below `~/Projects`, `~/Code` and `~/src`.
 It skips hidden directories, symlinks, linked worktrees and folders with
@@ -140,4 +175,5 @@ project anywhere.
 Run `sh test.sh` with Fish, Zsh, jq and Expect installed. The suite uses a
 temporary home to test lookups, concurrent writers, skill installation and
 project registration. It runs both shells in a pseudo-terminal to check
-live search, navigation, remembered choices, cancellation and terminal restoration.
+inline filtering, recent jumps, description search, remembered choices,
+navigation, cancellation and terminal restoration.

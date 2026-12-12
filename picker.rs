@@ -1,5 +1,6 @@
 //! Interactive jumps only. The shell captures stdout, so all UI goes to stderr.
 use super::{ask, lock_for, read_index, save, short, valid, Entry};
+use std::collections::HashMap;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -7,6 +8,61 @@ use std::{env, fs};
 
 const PICKS: &str = ".local/state/p/picks.tsv";
 const MAX_PICKS: usize = 256;
+
+const RECENT: &str = ".local/state/p/recent";
+const MAX_RECENT: usize = 32;
+
+// Called by the shell only after an interactive cd succeeds.
+pub fn visited(home: &Path, path: &str) -> io::Result<()> {
+    if !Path::new(path).is_absolute() || !valid(path) {
+        return Err(super::invalid("invalid project path"));
+    }
+    let file = home.join(RECENT);
+    fs::create_dir_all(file.parent().unwrap())?;
+    let _lock = lock_for(&file)?;
+    let old = read_index(&file)?;
+    if old.lines().next() == Some(path) {
+        return Ok(());
+    }
+    let mut updated = format!("{path}\n");
+    for line in old
+        .lines()
+        .filter(|line| *line != path)
+        .take(MAX_RECENT - 1)
+    {
+        updated.push_str(line);
+        updated.push('\n');
+    }
+    save(&file, &updated)
+}
+
+fn recent<'a>(home: &Path, history: &str, entries: &'a [Entry]) -> Vec<&'a Entry> {
+    // An alias should not take up a second recent slot. Prefer a described name.
+    let mut indexed = HashMap::new();
+    for entry in entries {
+        let shortcut = indexed.entry(entry.path.as_path()).or_insert(entry);
+        if shortcut.description.is_empty() && !entry.description.is_empty() {
+            *shortcut = entry;
+        }
+    }
+    let mut recent = Vec::new();
+    let visits = read_index(&home.join(RECENT)).unwrap_or_default();
+    // Seed the first launch from picks recorded by older versions.
+    let previous = history
+        .lines()
+        .filter_map(|line| line.split_once('\t').map(|(_, p)| p));
+    for path in visits.lines().chain(previous) {
+        if let Some(entry) = indexed.remove(Path::new(path)) {
+            if entry.path.is_dir() {
+                recent.push(entry);
+                if recent.len() == MAX_RECENT {
+                    break;
+                }
+            }
+        }
+    }
+    recent
+}
 
 fn promote(history: &str, query: &str, choices: &mut [&Entry]) {
     // Promote only a current candidate. History never supplies a destination.
@@ -22,12 +78,9 @@ fn promote(history: &str, query: &str, choices: &mut [&Entry]) {
     }
 }
 
-pub fn choose(home: &Path, query: &str, choices: &mut Vec<&Entry>) -> io::Result<Option<usize>> {
+pub fn choose(home: &Path, query: &str, choices: &mut [&Entry]) -> io::Result<Option<usize>> {
     let history = read_index(&home.join(PICKS)).unwrap_or_default();
     promote(&history, query, choices);
-    if let Some(terminal) = Terminal::open() {
-        return terminal.pick(home, choices, None);
-    }
     // Plain terminals still support the original numbered selection.
     for (i, entry) in choices.iter().enumerate() {
         eprintln!("{:3}  {}  {}", i + 1, entry.name, short(home, &entry.path));
@@ -134,14 +187,23 @@ impl Terminal {
         self,
         home: &Path,
         entries: &'a [Entry],
+        query: String,
+        mut choices: Vec<&'a Entry>,
     ) -> io::Result<Option<(&'a Entry, String)>> {
+        let history = read_index(&home.join(PICKS)).unwrap_or_default();
         let mut search = Search {
             entries,
-            query: String::new(),
-            history: read_index(&home.join(PICKS)).unwrap_or_default(),
+            query,
+            history,
+            home,
+            recent: None,
         };
-        let mut choices = search.results();
-        let selected = self.pick(home, &mut choices, Some(&mut search))?;
+        if choices.is_empty() {
+            choices = search.results();
+        } else {
+            promote(&search.history, &search.query, &mut choices);
+        }
+        let selected = self.pick(home, &mut choices, &mut search)?;
         Ok(selected.map(|i| (choices[i], search.query)))
     }
 
@@ -149,8 +211,9 @@ impl Terminal {
         &self,
         home: &Path,
         choices: &mut Vec<&'a Entry>,
-        mut search: Option<&mut Search<'a>>,
+        search: &mut Search<'a, '_>,
     ) -> io::Result<Option<usize>> {
+        let mut numbered = !search.query.is_empty();
         let mut selected = 0usize;
         let mut first = 0usize;
         let mut digits = String::new();
@@ -159,9 +222,16 @@ impl Terminal {
         let mut frame = String::new();
         loop {
             let count = choices.len();
-            let live = search.is_some();
-            let rows = count.min(8).min(self.height - 1 - usize::from(live));
-            first = first.clamp((selected + 1).saturating_sub(rows.max(1)), selected);
+            let detail = self.height >= 5
+                && choices
+                    .get(selected)
+                    .is_some_and(|e| !e.description.is_empty());
+            let rows = count.min(8).min(self.height - 2 - usize::from(detail));
+            // Moving off a described row can make the viewport one row taller.
+            first = first.clamp(
+                (selected + 1).saturating_sub(rows.max(1)),
+                selected.min(count - rows),
+            );
             let visible = &choices[first..first + rows];
             let name_width = visible
                 .iter()
@@ -177,13 +247,21 @@ impl Terminal {
                     "{marker} {:>number_width$}  {:<name_width$}  {}",
                     i + 1,
                     e.name,
-                    short(home, &e.path)
+                    if e.description.is_empty() {
+                        short(home, &e.path)
+                    } else {
+                        e.description.clone()
+                    }
                 );
                 if i == selected {
                     frame.push_str("\x1b[7m")
                 }
                 frame.push_str(clip(&line, self.width - 1));
                 frame.push_str("\x1b[0m\r\n");
+            }
+            if detail {
+                frame.push_str(clip(&short(home, &choices[selected].path), self.width - 1));
+                frame.push_str("\r\n");
             }
             let prompt = if count == 0 {
                 "No matches  Backspace to edit  Esc cancel".to_owned()
@@ -197,18 +275,15 @@ impl Terminal {
                 format!("Pick {digits}  Enter open  Esc cancel")
             };
             frame.push_str(clip(&prompt, self.width - 1));
-            if let Some(filter) = &search {
-                frame.push_str("\r\nSearch > ");
-                frame.push_str(tail(&filter.query, self.width - 10));
-            }
+            frame.push_str("\r\nSearch > ");
+            frame.push_str(tail(&search.query, self.width - 10));
             out.write_all(frame.as_bytes())?;
             out.flush()?;
 
             // Clear exactly the previous frame, even as the result count changes.
             frame.clear();
-            frame.push_str(&format!("\r\x1b[{}A\x1b[J", rows + usize::from(live)));
+            frame.push_str(&format!("\r\x1b[{}A\x1b[J", rows + 1 + usize::from(detail)));
             let key = match read_key(&mut input) {
-                Ok(Key::Char('q')) if !live => Ok(Key::Cancel),
                 Ok(Key::Enter) if count == 0 => continue,
                 other => other,
             };
@@ -222,7 +297,7 @@ impl Terminal {
                 Key::Cancel => return Ok(None),
                 Key::Enter if digits.is_empty() => return Ok(Some(selected)),
                 Key::Enter => return Ok(number(&digits, count)),
-                Key::Char(c) if !live && c.is_ascii_digit() => {
+                Key::Char(c) if numbered && c.is_ascii_digit() => {
                     if digits.len() <= number_width {
                         digits.push(c)
                     }
@@ -231,24 +306,22 @@ impl Terminal {
                     }
                     continue;
                 }
-                Key::Backspace if !live => {
+                Key::Backspace if !digits.is_empty() => {
                     digits.pop();
                     selected = number(&digits, count).unwrap_or(0);
                     continue;
                 }
                 edit => {
-                    let Some(filter) = search.as_mut() else {
-                        continue;
-                    };
                     match edit {
-                        Key::Char(c) => filter.query.push(c),
+                        Key::Char(c) => search.query.push(c),
                         Key::Backspace => {
-                            filter.query.pop();
+                            search.query.pop();
                         }
-                        Key::Clear => filter.query.clear(),
+                        Key::Clear => search.query.clear(),
                         _ => continue,
                     }
-                    *choices = filter.results();
+                    numbered = false;
+                    *choices = search.results();
                     selected = 0;
                     first = 0;
                 }
@@ -258,20 +331,31 @@ impl Terminal {
     }
 }
 
-struct Search<'a> {
+struct Search<'a, 'h> {
+    home: &'h Path,
+    recent: Option<Vec<&'a Entry>>,
     entries: &'a [Entry],
     query: String,
     history: String,
 }
 
-impl<'a> Search<'a> {
-    fn results(&self) -> Vec<&'a Entry> {
+impl<'a> Search<'a, '_> {
+    fn results(&mut self) -> Vec<&'a Entry> {
         let query = self.query.trim();
         let mut choices: Vec<_> = super::matches(self.entries, query)
             .into_iter()
             .map(|(_, entry)| entry)
             .collect();
-        if !query.is_empty() {
+        if query.is_empty() {
+            let recent = self
+                .recent
+                .get_or_insert_with(|| recent(self.home, &self.history, self.entries));
+            for (front, entry) in recent.iter().enumerate() {
+                if let Some(i) = choices[front..].iter().position(|e| e.name == entry.name) {
+                    choices[front..=front + i].rotate_right(1);
+                }
+            }
+        } else {
             promote(&self.history, query, &mut choices);
         }
         choices

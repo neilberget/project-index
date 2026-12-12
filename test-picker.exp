@@ -106,6 +106,8 @@ start zsh item
 highlighted 1 item01
 send -- "\033\[A"
 highlighted 12 item12
+send -- "\033\[A"
+highlighted 11 item11
 send -- "10\r"
 finish 0 "$env(HOME)/item10"
 
@@ -120,7 +122,7 @@ file rename "$env(HOME)/quartz" "$env(HOME)/moved"
 set env(TERM) xterm-256color
 start zsh qu
 highlighted 1 quail
-send -- "q"
+send -- "\033"
 finish 1 [pwd]
 file rename "$env(HOME)/moved" "$env(HOME)/quartz"
 
@@ -176,4 +178,44 @@ send -- "qua"
 see "Search > qua"
 send -- "\r"
 finish 0 "$env(HOME)/quartz"
+# A direct jump moves the directory ahead of the most recent picker choice.
+start fish quick
+finish 0 "$env(HOME)/quick"
+start zsh
+highlighted 1 quick
+see "Sprint stopwatch"
+see " 2  quartz"
+see "~/quick"
+see "Search > "
+send -- "\033"
+finish 1 [pwd]
+
+# An ambiguous query is editable. Wait for Enter even after narrowing to one.
+start fish qu
+highlighted 1 quail
+see "Search > qu"
+send -- "ai"
+see "1/1  "
+see "Search > quai"
+send -- "\r"
+finish 0 "$env(HOME)/quail"
+
+# Broaden, clear, then search outside the original candidates by description.
+start zsh qu
+see "Search > qu"
+send -- "\177"
+see "Search > q"
+send -- "\025"
+highlighted 1 quail
+see "1/$env(PICKER_LIST_COUNT)  "
+send -- "sprint"
+see "Search > sprint"
+send -- "\r"
+finish 0 "$env(HOME)/quick"
+
+# Recency never changes the saved choice for a nonempty query.
+start fish qu
+highlighted 1 quail
+send -- "\033"
+finish 1 [pwd]
 puts "Interactive picker checks passed."

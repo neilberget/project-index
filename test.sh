@@ -83,6 +83,36 @@ p register "$HOME/Projects/Map Notes" > /dev/null
 expect_failure 2 p path map-notes
 p register "$HOME/Projects/office/sub/Map Notes" work/sub-map > /dev/null
 test "$(p path work/sub-map)" = "$HOME/Projects/office/sub/Map Notes"
+
+# Descriptions can be added to an existing index without touching other fields.
+cp "$HOME/.projects" "$HOME/old-index"
+expect_failure 2 p describe dashboard "Ambiguous"
+expect_failure 2 p add --desc
+expect_failure 2 p add --desc " " "$new"
+expect_failure 2 p register "$new" --desc one --desc two
+expect_failure 2 p describe work/map-notes "$(printf 'two\tfields')"
+cmp "$HOME/old-index" "$HOME/.projects"
+test "$(p register "$new" --desc "Field journal")" = "$(printf 'work/map-notes\t%s' "$new")"
+test "$(p describe work/map-notes)" = "Field journal"
+p describe work/map-notes 'Hiking "log"'
+p register "$new" --desc "Do not replace" > /dev/null
+p find hiking --json | jq -e '.[0].description == "Hiking \"log\""' > /dev/null
+p describe work/map-notes ""
+cmp "$HOME/old-index" "$HOME/.projects"
+mkdir "$HOME/pantry" "$HOME/grove"
+p add --desc 'Family meal planner' pantry "$HOME/pantry" > /dev/null
+test "$(p path MEAL family)" = "$HOME/pantry"
+(cd "$HOME/pantry" && p add --desc 'Family meal calendar' > /dev/null)
+test "$(p describe pantry)" = "Family meal calendar"
+p register "$HOME/grove" --desc="Planting calendar for the pantry" > /dev/null
+test "$(p path planting)" = "$HOME/grove"
+test "$(p path pantry)" = "$HOME/pantry"
+expect_failure 2 p path calendar
+p list | awk -F '\t' 'NF != 2 {exit 1}'
+p list --json | jq -e '[.[] | select(.description != "")] | length == 2' > /dev/null
+p scan > /dev/null
+test -z "$(p scan)"
+test "$(p describe pantry)" = "Family meal calendar"
 p check
 fish --no-config -c 'source p.fish; p ra; and test "$PWD" = "$HOME/Projects/River Atlas"; and p path pprtrl > /dev/null'
 zsh -f -c 'source p.zsh; p ra && [[ "$PWD" == "$HOME/Projects/River Atlas" ]] && p path pprtrl > /dev/null'
@@ -93,12 +123,19 @@ for name in quail quick quartz item01 item02 item03 item04 item05 item06 item07 
     mkdir "$HOME/$name"
     p add "$name" "$HOME/$name" > /dev/null
 done
+test ! -e "$HOME/.local/state/p/recent"
+p add fast "$HOME/quick" > /dev/null
+p describe quick 'Sprint stopwatch'
+p describe item12 'Last numbered project'
 cp "$HOME/.projects" "$HOME/before-picker"
 PICKER_LIST_COUNT="$(p list | wc -l | tr -d ' ')" PICKER_TEST_HOME="$HOME" expect -f test-picker.exp
 cmp "$HOME/before-picker" "$HOME/.projects"
 expect_failure 2 p path qu
 test "$(p find qu --json | jq -r '.[0].name')" = quail
-test "$(wc -l < "$HOME/.local/state/p/picks.tsv" | tr -d ' ')" = 3
+test "$(wc -l < "$HOME/.local/state/p/picks.tsv" | tr -d ' ')" = 5
+p path quartz > /dev/null
+printf '%s\n' "$HOME/quick" "$HOME/quail" "$HOME/quartz" "$HOME/item10" > "$HOME/expected"
+cmp "$HOME/expected" "$HOME/.local/state/p/recent"
 
 rmdir "$HOME/Space & Quotes"
 expect_failure 1 p path spacequotes

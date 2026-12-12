@@ -14,34 +14,56 @@ p — project shortcuts for Fish, Zsh and scripts
 
   p river atl              Jump by name, prefix, initials or letters in order
   p                        Search all projects as you type (list all in scripts)
-  p find [words] [--json]  Show matches as name<TAB>path or JSON (also ls, list)
+  p find [words] [--json]  Show matching names, paths and descriptions (also ls, list)
   p path <words>           Print one absolute directory, never prompt
   p add                    Register this directory by its folder name
   p add <name> [dir]       Add a shortcut, defaulting to this directory
   p add ./some-project     Register a directory by its folder name
   p register DIR [NAME]    Ensure a shortcut exists for a project, print name and path
+  p describe NAME [TEXT]   Read or change a description (empty text clears it)
   p rm <name>              Forget an exact name, leaving the directory alone
   p scan [--dry-run]       Discover new projects under the local project roots
   p check                  Check every indexed directory
 
-~/.projects contains one name<TAB>directory per line. Short names work across
-groups. Use work/dashboard or personal/dashboard to specify which one.
-Use ↑/↓ to navigate, Enter to open, Esc to cancel. Backspace edits a live
-search and Ctrl+U clears it. With a query argument, numbers select rows.
+~/.projects holds tab-separated names, directories and optional descriptions.
+Use --desc 'Short description' with add or register to search by purpose.
+Bare p shows recent jumps first. Keep typing in any picker to narrow the
+search. Use ↑/↓ to move, Enter to open, Esc to cancel, Ctrl+U to clear.
+With a query argument, numbers select rows until you edit the search.
 Your last pick for each query is highlighted first next time.
 For agents use p path QUERY. It exits 1 for missing, 2 for ambiguous or invalid.
 The standalone executable also prints the directory for p QUERY.";
 
 const HEADER: &str =
-    "# name<TAB>directory    |    p --help    |    p add NAME [DIR]    |    p find QUERY\n";
+    "# name<TAB>directory[<TAB>description]    |    p --help    |    p add NAME [DIR]    |    p find QUERY\n";
 const COMMANDS: &[&str] = &[
-    "add", "register", "rm", "path", "check", "find", "ls", "list", "scan", "help",
+    "add", "register", "describe", "rm", "path", "check", "find", "ls", "list", "scan", "help",
 ];
 
 #[derive(Debug, PartialEq, Eq)]
 struct Entry {
     name: String,
     path: PathBuf,
+    description: String,
+}
+
+impl Entry {
+    fn new(name: String, path: PathBuf) -> Self {
+        Self {
+            name,
+            path,
+            description: String::new(),
+        }
+    }
+
+    fn row(&self, home: &Path) -> String {
+        let mut row = format!("{}\t{}", self.name, short(home, &self.path));
+        if !self.description.is_empty() {
+            row.push('\t');
+            row.push_str(&self.description);
+        }
+        row
+    }
 }
 
 fn invalid(msg: impl Into<String>) -> io::Error {
@@ -75,8 +97,13 @@ fn parse(home: &Path, text: &str) -> io::Result<Vec<Entry>> {
             continue;
         }
         let (name, value) = line.split_once('\t').unwrap_or_default();
+        let (value, description) = value.split_once('\t').unwrap_or((value, ""));
         let path = expand(home, value);
-        if !valid(name) || !valid(value) || !path.is_absolute() || !seen.insert(name.to_lowercase())
+        if !valid(name)
+            || !valid(value)
+            || description.chars().any(char::is_control)
+            || !path.is_absolute()
+            || !seen.insert(name.to_lowercase())
         {
             return Err(invalid(format!(
                 "invalid or duplicate entry in ~/.projects on line {}",
@@ -86,6 +113,7 @@ fn parse(home: &Path, text: &str) -> io::Result<Vec<Entry>> {
         entries.push(Entry {
             name: name.into(),
             path,
+            description: description.to_owned(),
         });
     }
     Ok(entries)
@@ -145,14 +173,28 @@ fn rank(query: &str, q: &str, name: &str) -> Option<u8> {
     let mut letters = target.chars();
     q.chars()
         .all(|c| letters.any(|x| x == c))
-        .then_some(if starts_here { 7 } else { 8 })
+        .then_some(if starts_here { 8 } else { 9 })
 }
 
 fn matches<'a>(entries: &'a [Entry], query: &str) -> Vec<(u8, &'a Entry)> {
     let q = key(query);
+    let lower = query.to_lowercase();
+    let words: Vec<_> = lower.split_whitespace().collect();
     let mut found: Vec<_> = entries
         .iter()
-        .filter_map(|e| rank(query, &q, &e.name).map(|score| (score, e)))
+        .filter_map(|e| {
+            let by_name = rank(query, &q, &e.name);
+            if by_name.is_none_or(|score| score > 7)
+                && !e.description.is_empty()
+                && !words.is_empty()
+            {
+                let description = e.description.to_lowercase();
+                if words.iter().all(|word| description.contains(word)) {
+                    return Some((7, e));
+                }
+            }
+            by_name.map(|score| (score, e))
+        })
         .collect();
     found.sort_unstable_by_key(|(score, e)| {
         (
@@ -182,6 +224,7 @@ fn list(entries: &[Entry], args: &[String]) -> io::Result<u8> {
         .collect::<Vec<_>>()
         .join(" ");
     let found = matches(entries, &query);
+    let show_description = io::stdout().is_terminal();
     let mut out = io::BufWriter::new(io::stdout().lock());
     if json {
         write!(out, "[")?
@@ -193,12 +236,17 @@ fn list(entries: &[Entry], args: &[String]) -> io::Result<u8> {
             }
             write!(
                 out,
-                "{{\"name\":{},\"path\":{}}}",
+                "{{\"name\":{},\"path\":{},\"description\":{}}}",
                 quoted(&e.name),
-                quoted(&e.path.to_string_lossy())
+                quoted(&e.path.to_string_lossy()),
+                quoted(&e.description)
             )?;
         } else {
-            writeln!(out, "{}\t{}", e.name, e.path.display())?;
+            write!(out, "{}\t{}", e.name, e.path.display())?;
+            if show_description && !e.description.is_empty() {
+                write!(out, "\t{}", e.description)?;
+            }
+            writeln!(out)?;
         }
     }
     if json {
@@ -225,7 +273,7 @@ fn lookup(home: &Path, entries: &[Entry], mut query: String, prompt: bool) -> io
             return Ok(1);
         }
         if let Some(terminal) = picker::Terminal::open() {
-            return match terminal.search(home, entries)? {
+            return match terminal.search(home, entries, String::new(), Vec::new())? {
                 Some((entry, query)) => jump(home, &entry.path, Some(&query)),
                 None => Ok(1),
             };
@@ -254,6 +302,11 @@ fn lookup(home: &Path, entries: &[Entry], mut query: String, prompt: bool) -> io
     }
     let selected = if choices.len() == 1 {
         0
+    } else if let Some(terminal) = picker::Terminal::open() {
+        return match terminal.search(home, entries, query, choices)? {
+            Some((entry, query)) => jump(home, &entry.path, Some(&query)),
+            None => Ok(1),
+        };
     } else {
         let Some(index) = picker::choose(home, &query, &mut choices)? else {
             return Ok(1);
@@ -346,10 +399,7 @@ fn discover(home: &Path) -> io::Result<Vec<Entry>> {
             continue;
         }
         if let Some(name) = root.group.strip_prefix('=') {
-            items.push(Entry {
-                name: name.into(),
-                path: root.path,
-            });
+            items.push(Entry::new(name.into(), root.path));
             continue;
         }
         for child in fs::read_dir(&root.path)? {
@@ -372,10 +422,7 @@ fn discover(home: &Path) -> io::Result<Vec<Entry>> {
             if fs::read_dir(&path)?
                 .any(|f| f.is_ok_and(|x| !x.file_name().as_encoded_bytes().starts_with(b".")))
             {
-                items.push(Entry {
-                    name: format!("{}/{}", root.group, slug(&path)?),
-                    path,
-                });
+                items.push(Entry::new(format!("{}/{}", root.group, slug(&path)?), path));
             }
         }
     }
@@ -423,17 +470,17 @@ fn registration(home: &Path, args: &[String]) -> io::Result<Entry> {
             base
         }
     };
-    Ok(Entry { name, path })
+    Ok(Entry::new(name, path))
 }
 
-fn addition(home: &Path, args: &[String]) -> io::Result<Entry> {
+fn addition(home: &Path, args: &[String]) -> io::Result<(Entry, bool)> {
     let (name, dir) = match args {
-        [] => ("", "."),
+        [] => (None, "."),
         [arg] if arg.contains('/') || matches!(arg.as_str(), "." | ".." | "~") => {
-            ("", arg.as_str())
+            (None, arg.as_str())
         }
-        [name] => (name.as_str(), "."),
-        [name, dir] => (name.as_str(), dir.as_str()),
+        [name] => (Some(name), "."),
+        [name, dir] => (Some(name), dir.as_str()),
         _ => return Err(invalid("usage: p add [NAME] [DIR]")),
     };
     let path = expand(home, dir)
@@ -442,12 +489,12 @@ fn addition(home: &Path, args: &[String]) -> io::Result<Entry> {
     if !path.is_dir() {
         return Err(invalid(format!("{dir} is not a directory")));
     }
-    let name = if name.is_empty() {
-        slug(&path)?
-    } else {
-        name.to_string()
+    let auto_name = name.is_none();
+    let name = match name {
+        Some(name) => name.clone(),
+        None => slug(&path)?,
     };
-    Ok(Entry { name, path })
+    Ok((Entry::new(name, path), auto_name))
 }
 
 fn save(index: &Path, text: &str) -> io::Result<()> {
@@ -478,15 +525,103 @@ fn lock_for(path: &Path) -> io::Result<fs::File> {
     Ok(lock)
 }
 
+fn description_args(args: &[String]) -> io::Result<(Vec<String>, Option<&str>)> {
+    let mut positional = Vec::new();
+    let mut desc = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let value = if arg == "--desc" {
+            args.next()
+                .ok_or_else(|| invalid("--desc needs a description"))?
+                .as_str()
+        } else if let Some(value) = arg.strip_prefix("--desc=") {
+            value
+        } else {
+            positional.push(arg.clone());
+            continue;
+        };
+        if !valid(value) || value.trim().is_empty() || desc.replace(value.trim()).is_some() {
+            return Err(invalid("use one nonempty, single-line --desc"));
+        }
+    }
+    Ok((positional, desc))
+}
+
+// Edit only this field. Keep comments, shortcut ordering and directory spelling.
+fn set_description(index: &Path, text: &str, entry: &Entry, value: &str) -> io::Result<()> {
+    if value.chars().any(char::is_control) {
+        return Err(invalid("descriptions must be one line without tabs"));
+    }
+    let value = value.trim();
+    if entry.description == value {
+        return Ok(());
+    }
+    let prefix = format!("{}\t", entry.name);
+    let mut result = String::new();
+    for line in text.split_inclusive('\n') {
+        if let Some(row) = line.strip_prefix(&prefix) {
+            let path = row.split(['\t', '\r', '\n']).next().unwrap();
+            result.push_str(&prefix);
+            result.push_str(path);
+            if !value.is_empty() {
+                result.push('\t');
+                result.push_str(value);
+            }
+            if line.ends_with("\r\n") {
+                result.push('\r')
+            }
+            if line.ends_with('\n') {
+                result.push('\n')
+            }
+        } else {
+            result.push_str(line);
+        }
+    }
+    save(index, &result)
+}
+
+fn describe(home: &Path, index: &Path, args: &[String]) -> io::Result<u8> {
+    if !(1..=2).contains(&args.len()) {
+        return Err(invalid("usage: p describe NAME [TEXT]"));
+    }
+    let _lock = (args.len() == 2).then(|| lock_for(index)).transpose()?;
+    let text = read_index(index)?;
+    let entries = parse(home, &text)?;
+    let name = &args[0];
+    let mut candidates = entries.iter().filter(|e| leaf(&e.name) == name);
+    let entry = if let Some(entry) = entries.iter().find(|e| &e.name == name) {
+        entry
+    } else if let (Some(entry), None) = (candidates.next(), candidates.next()) {
+        entry
+    } else {
+        return Err(invalid("use an exact, unambiguous name from p find"));
+    };
+    if let Some(value) = args.get(1) {
+        set_description(index, &text, entry, value)?;
+    } else {
+        println!("{}", entry.description);
+    }
+    Ok(0)
+}
+
 fn edit(home: &Path, index: &Path, cmd: &str, args: &[String]) -> io::Result<u8> {
+    let (positional, desc) = if matches!(cmd, "add" | "register") {
+        description_args(args)?
+    } else {
+        (args.to_vec(), None)
+    };
+    let args = positional.as_slice();
     let preview = cmd == "scan" && args == ["--dry-run"];
-    let candidates = match cmd {
-        "register" => vec![registration(home, args)?],
-        "scan" if preview || args.is_empty() => discover(home)?,
+    let (candidates, reuse_path) = match cmd {
+        "register" => (vec![registration(home, args)?], true),
+        "scan" if preview || args.is_empty() => (discover(home)?, false),
         "scan" => return Err(invalid("usage: p scan [--dry-run]")),
-        "rm" if args.len() == 1 => Vec::new(),
+        "rm" if args.len() == 1 => (Vec::new(), false),
         "rm" => return Err(invalid("usage: p rm NAME")),
-        _ => vec![addition(home, args)?],
+        _ => {
+            let (entry, auto_name) = addition(home, args)?;
+            (vec![entry], auto_name && desc.is_some())
+        }
     };
     let _lock = (!preview).then(|| lock_for(index)).transpose()?;
     let mut text = read_index(index)?;
@@ -506,10 +641,23 @@ fn edit(home: &Path, index: &Path, cmd: &str, args: &[String]) -> io::Result<u8>
         return Ok(0);
     }
     let mut added = String::new();
-    for entry in candidates {
+    for mut entry in candidates {
+        if let Some(value) = desc {
+            entry.description = value.to_owned();
+        }
         let name = &entry.name;
-        if cmd == "register" {
-            if let Some(old) = entries.iter().find(|e| e.path == entry.path) {
+        if reuse_path || desc.is_some() {
+            if let Some(old) = entries.iter().find(|e| {
+                e.path == entry.path
+                    && (reuse_path
+                        || e.name.eq_ignore_ascii_case(name)
+                        || leaf(&e.name).eq_ignore_ascii_case(name))
+            }) {
+                if let Some(value) = desc {
+                    if cmd == "add" || old.description.is_empty() {
+                        set_description(index, &text, old, value)?;
+                    }
+                }
                 println!("{}\t{}", old.name, old.path.display());
                 return Ok(0);
             }
@@ -552,7 +700,8 @@ fn edit(home: &Path, index: &Path, cmd: &str, args: &[String]) -> io::Result<u8>
                 old.path.display()
             )));
         }
-        added.push_str(&format!("{name}\t{}\n", short(home, &entry.path)));
+        added.push_str(&entry.row(home));
+        added.push('\n');
         entries.push(entry);
     }
     if !added.is_empty() && !preview {
@@ -592,6 +741,11 @@ fn run(args: &[String]) -> io::Result<u8> {
             println!("{HELP}");
             return Ok(0);
         }
+        "--visited" if rest.len() == 1 => {
+            picker::visited(&home, &rest[0])?;
+            return Ok(0);
+        }
+        "describe" => return describe(&home, &index, rest),
         "scan" | "add" | "register" | "rm" => return edit(&home, &index, cmd, rest),
         _ => (),
     }
