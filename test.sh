@@ -86,6 +86,20 @@ test "$(p path work/sub-map)" = "$HOME/Projects/office/sub/Map Notes"
 p check
 fish --no-config -c 'source p.fish; p ra; and test "$PWD" = "$HOME/Projects/River Atlas"; and p path pprtrl > /dev/null'
 zsh -f -c 'source p.zsh; p ra && [[ "$PWD" == "$HOME/Projects/River Atlas" ]] && p path pprtrl > /dev/null'
+
+# Exercise the interactive wrappers on a PTY, then verify that the same
+# ambiguous query still fails in scripts and that no index rows changed.
+for name in quail quick quartz item01 item02 item03 item04 item05 item06 item07 item08 item09 item10 item11 item12; do
+    mkdir "$HOME/$name"
+    p add "$name" "$HOME/$name" > /dev/null
+done
+cp "$HOME/.projects" "$HOME/before-picker"
+PICKER_TEST_HOME="$HOME" expect -f test-picker.exp
+cmp "$HOME/before-picker" "$HOME/.projects"
+expect_failure 2 p path qu
+test "$(p find qu --json | jq -r '.[0].name')" = quail
+test "$(wc -l < "$HOME/.local/state/p/picks.tsv" | tr -d ' ')" = 3
+
 rmdir "$HOME/Space & Quotes"
 expect_failure 1 p path spacequotes
 if p check > /dev/null 2>&1; then exit 1; fi

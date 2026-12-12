@@ -34,9 +34,14 @@ p find atlas                 # show matches
 p work/dashboard             # pick a specific checkout
 ```
 
-Exact names win. If several directories tie, the interactive shell offers a
-numbered choice. Press Enter to cancel. Scripts can request one unambiguous
-path or a JSON list of matches.
+Exact names win. If several directories tie, use **↑** and **↓** to move the
+highlight, then **Enter** to jump. You can also type a number and press
+Enter. **Esc** or **Ctrl+C** cancels without changing directories.
+
+The last directory you chose for that query appears first and highlighted
+next time. For example, choose the second result for `p qu` once, then
+run `p qu` and press Enter to return there. Choosing a different result
+changes the default. Scripts and `p find` keep their original ordering.
 
 ## Everyday use
 
@@ -91,6 +96,11 @@ The [installer](install.sh) compiles `~/.local/bin/p` without crate
 dependencies, installs a Fish function and completions, and adds one
 source line to `~/.zshrc` for the Zsh function.
 
+The interactive picker uses `stty` and falls back to a numbered prompt
+on basic terminals. It remembers up to 256 recent queries in
+`~/.local/state/p/picks.tsv`. Delete that file to reset your picks.
+Only interactive choices update it. `p path` still reports ambiguous names.
+
 `~/.projects` holds one name and path per line, separated by a literal tab.
 Paths may be absolute or start with `~/`. Lines starting with `#` are
 comments. The CLI locks writes and atomically replaces the file. Lookups
@@ -120,6 +130,7 @@ project anywhere.
 
 ## Tests
 
-Run `sh test.sh` with Fish, Zsh and jq installed. The suite uses a temporary
-home directory to test fuzzy lookup, ambiguous names, concurrent writers,
-skill installation and idempotent project registration.
+Run `sh test.sh` with Fish, Zsh, jq and Expect installed. The suite uses a
+temporary home to test lookups, concurrent writers, skill installation and
+project registration. It runs both shells in a pseudo-terminal to check
+navigation, remembered choices, cancellation and terminal restoration.

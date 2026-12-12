@@ -1,4 +1,6 @@
 //! Build with rustc --edition=2021 -O p.rs. Requires Rust 1.89+ for File::lock.
+mod picker;
+
 use std::collections::HashSet;
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -24,6 +26,8 @@ p — project shortcuts for Fish, Zsh and scripts
 
 ~/.projects contains one name<TAB>directory per line. Short names work across
 groups. Use work/dashboard or personal/dashboard to specify which one.
+Use ↑/↓ or a number, Enter to open, Esc to cancel. Your last pick for each
+query is highlighted first next time.
 For agents use p path QUERY. It exits 1 for missing, 2 for ambiguous or invalid.
 The standalone executable also prints the directory for p QUERY.";
 
@@ -226,30 +230,34 @@ fn lookup(home: &Path, entries: &[Entry], mut query: String, prompt: bool) -> io
         return Ok(1);
     };
     let mut seen = HashSet::new();
-    let choices: Vec<_> = found
+    let mut choices: Vec<_> = found
         .iter()
         .take_while(|(score, _)| score == best)
-        .filter_map(|(_, e)| seen.insert(&e.path).then_some(e))
+        .filter_map(|(_, e)| seen.insert(&e.path).then_some(*e))
         .collect();
-    let selected = if choices.len() == 1 {
-        0
-    } else {
+    if choices.len() > 1 && !prompt {
         for (i, e) in choices.iter().enumerate() {
             eprintln!("{:3}  {}  {}", i + 1, e.name, short(home, &e.path));
         }
-        if !prompt {
-            return Err(invalid("ambiguous project. Use a name from the list."));
-        }
-        let answer = ask("Choose a number (Enter cancels): ")?;
-        match answer.parse::<usize>() {
-            Ok(i) if (1..=choices.len()).contains(&i) => i - 1,
-            _ => return Ok(1),
-        }
+        return Err(invalid("ambiguous project. Use a name from the list."));
+    }
+    let selected = if choices.len() == 1 {
+        0
+    } else {
+        let Some(index) = picker::choose(home, &query, &mut choices)? else {
+            return Ok(1);
+        };
+        index
     };
     let path = &choices[selected].path;
     if !path.is_dir() {
         eprintln!("p: missing directory: {}", path.display());
         return Ok(1);
+    }
+    if choices.len() > 1 {
+        if let Err(err) = picker::remember(home, &query, path) {
+            eprintln!("p: could not remember this choice: {err}");
+        }
     }
     println!("{}", path.display());
     Ok(0)
@@ -441,6 +449,17 @@ fn save(index: &Path, text: &str) -> io::Result<()> {
     result
 }
 
+// Use a stable lock file across atomic replacements of the data file.
+fn lock_for(path: &Path) -> io::Result<fs::File> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path.with_extension("lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
 fn edit(home: &Path, index: &Path, cmd: &str, args: &[String]) -> io::Result<u8> {
     let preview = cmd == "scan" && args == ["--dry-run"];
     let candidates = match cmd {
@@ -451,16 +470,7 @@ fn edit(home: &Path, index: &Path, cmd: &str, args: &[String]) -> io::Result<u8>
         "rm" => return Err(invalid("usage: p rm NAME")),
         _ => vec![addition(home, args)?],
     };
-    // The lock stays on a stable inode even as the index itself is replaced.
-    let lock;
-    if !preview {
-        lock = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(index.with_extension("lock"))?;
-        lock.lock()?;
-    }
+    let _lock = (!preview).then(|| lock_for(index)).transpose()?;
     let mut text = read_index(index)?;
     let mut entries = parse(home, &text)?;
     if cmd == "rm" {

@@ -1,0 +1,121 @@
+# Run from test.sh inside the isolated test home. Keep a real PTY for the
+# picker while Fish/Zsh captures its stdout to use as the directory.
+if {![info exists env(PICKER_TEST_HOME)] || $env(PICKER_TEST_HOME) ne $env(HOME)} {
+    error "Run this through sh test.sh with its temporary home"
+}
+set timeout 4
+set stty_init "rows 24 columns 100"
+set env(TERM) xterm-256color
+log_user 0
+proc see {text} {
+    global spawn_id
+    expect {
+        -exact $text {return}
+        timeout {error "Timeout waiting for '$text'. Saw $expect_out(buffer)"}
+        eof {error "Shell exited before '$text'. Saw $expect_out(buffer)"}
+    }
+}
+proc start {shell query} {
+    global spawn_id env
+    set env(PICK_QUERY) $query
+    # On macOS, restoring canonical mode sets PENDIN until the next read.
+    # Read one normal line before comparing the original terminal settings.
+    if {$shell eq "fish"} {
+        spawn -noecho fish --no-config -ic {
+            source p.fish
+            set before (stty -g)
+            p "$PICK_QUERY"
+            set code $status
+            echo resume
+            head -n 1 >/dev/null
+            test "$before" = (stty -g); or exit 9
+            printf "done=%d:%s\n" "$code" "$PWD"
+        }
+    } else {
+        spawn -noecho zsh -fic {
+            source p.zsh
+            before=$(stty -g)
+            p "$PICK_QUERY"
+            code=$?
+            echo resume
+            head -n 1 >/dev/null
+            [[ "$before" = "$(stty -g)" ]] || exit 9
+            printf "done=%d:%s\n" "$code" "$PWD"
+        }
+    }
+}
+proc highlighted {index name} {
+    see [format "\033\[7m> %2d  %s" $index $name]
+}
+proc finish {code path} {
+    global spawn_id
+    see "resume"
+    send -- "\r"
+    see "done=$code:$path"
+    expect eof
+    if {[lindex [wait] 3] != 0} {error "Shell or terminal restoration failed"}
+}
+
+start fish qu
+highlighted 1 quail
+send -- "\033\[B"
+highlighted 2 quick
+send -- "\r"
+finish 0 "$env(HOME)/quick"
+
+# A different shell sees the last choice first. Enter confirms it.
+start zsh QU
+highlighted 1 quick
+send -- "\r"
+finish 0 "$env(HOME)/quick"
+
+# Moving the highlight, then cancelling, preserves both cwd and preference.
+start fish qu
+highlighted 1 quick
+send -- "\033\[A"
+highlighted 3 quartz
+send -- "\033"
+finish 1 [pwd]
+start zsh qu
+highlighted 1 quick
+send -- "\003"
+finish 1 [pwd]
+
+# A different query has independent history. Numbers still work.
+start zsh qua
+highlighted 1 quail
+send -- "2\r"
+finish 0 "$env(HOME)/quartz"
+start fish qu
+highlighted 1 quick
+send -- "3\r"
+finish 0 "$env(HOME)/quartz"
+start fish qu
+highlighted 1 quartz
+send -- "\033OB\033OA\r"
+finish 0 "$env(HOME)/quartz"
+
+# Scroll beyond a small terminal and confirm a two-digit choice.
+set stty_init "rows 5 columns 50"
+start zsh item
+highlighted 1 item01
+send -- "\033\[A"
+highlighted 12 item12
+send -- "10\r"
+finish 0 "$env(HOME)/item10"
+
+set env(TERM) dumb
+start fish qu
+see "Number (Enter for 1, q cancels)"
+send -- "\r"
+finish 0 "$env(HOME)/quartz"
+
+# A missing destination should no longer be promoted, even if still indexed.
+file rename "$env(HOME)/quartz" "$env(HOME)/moved"
+set env(TERM) xterm-256color
+start zsh qu
+highlighted 1 quail
+send -- "q"
+finish 1 [pwd]
+file rename "$env(HOME)/moved" "$env(HOME)/quartz"
+puts "Interactive picker checks passed."
