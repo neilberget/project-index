@@ -6,10 +6,10 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::{env, fs};
 
-const PICKS: &str = ".local/state/p/picks.tsv";
+pub(super) const PICKS: &str = ".local/state/p/picks.tsv";
 const MAX_PICKS: usize = 256;
 
-const RECENT: &str = ".local/state/p/recent";
+pub(super) const RECENT: &str = ".local/state/p/recent";
 const MAX_RECENT: usize = 32;
 
 // Called by the shell only after an interactive cd succeeds.

@@ -137,6 +137,57 @@ p path quartz > /dev/null
 printf '%s\n' "$HOME/quick" "$HOME/quail" "$HOME/quartz" "$HOME/item10" > "$HOME/expected"
 cmp "$HOME/expected" "$HOME/.local/state/p/recent"
 
+# Doctor works through both shell wrappers and never changes directories.
+fish --no-config -c 'source p.fish; set before $PWD; p doctor --json; and test "$before" = "$PWD"' > "$HOME/doctor.json"
+jq -e '.ok and .aliases == 8 and .described == 4 and
+    any(.findings[]; .kind == "ambiguous" and .name == "dashboard") and
+    any(.findings[]; .kind == "aliases") and
+    all(.findings[]; .kind != "unindexed" and .kind != "stale_history")' "$HOME/doctor.json" >/dev/null
+zsh -f -c 'source p.zsh; before=$PWD; p doctor -v && [[ $PWD = "$before" ]]' > "$HOME/doctor"
+grep -q 'No description' "$HOME/doctor"
+grep -q 'Shared directory' "$HOME/doctor"
+expect_failure 2 p doctor --bad-option
+expect_failure 2 p add doctor "$HOME"
+
+# Diagnose a damaged test home. Include files with quotes, missing roots,
+# collisions and move candidates. No writes, lock files or history edits.
+(
+    export HOME="$HOME/doctor-home"
+    mkdir -p "$HOME"
+    p doctor --json | jq -e '.ok and .names == 0 and .roots == 0' > /dev/null
+    test -z "$(ls -A "$HOME")"
+    mkdir -p "$HOME/.config/p" "$HOME/.local/state/p" "$HOME/Code/Atlas" \
+        "$HOME/Code/plain" "$HOME/Code/skip" "$HOME/Code/worktree" "$HOME/Code/blocked" "$HOME/elsewhere"
+    touch "$HOME/Code/Atlas/app" "$HOME/Code/plain/app" "$HOME/Code/skip/app" \
+        "$HOME/Code/worktree/app" "$HOME/Code/worktree/.git" "$HOME/Code/blocked/app" "$HOME/file"
+    printf 'code\t~/Code\tskip\nwork\t~/offline\n' > "$HOME/.config/p/roots.tsv"
+    printf 'old"atlas\t~/Projects/Atlas\nfile\t~/file\ncode/blocked\t~/elsewhere\n' > "$HOME/.projects"
+    printf 'old\t%s\nbad row\n' "$HOME/Projects/Atlas" > "$HOME/.local/state/p/picks.tsv"
+    printf '%s\n' "$HOME/no-longer-indexed" > "$HOME/.local/state/p/recent"
+    cp -R "$HOME" "$HOME.before"
+    result=0
+    p doctor --json > "$HOME.json" || result=$?
+    test "$result" = 1
+    jq -e '(.ok|not) and .names == 3 and .roots == 1 and
+      any(.findings[]; .kind == "missing" and .name == "old\"atlas") and
+      any(.findings[]; .kind == "possible_move" and .name == "code/atlas") and
+      any(.findings[]; .kind == "not_directory") and
+      any(.findings[]; .kind == "unavailable_root") and
+      any(.findings[]; .kind == "conflict" and .name == "code/blocked") and
+      any(.findings[]; .kind == "invalid_history") and
+      ([.findings[] | select(.kind == "stale_history")] | length) == 2 and
+      [.findings[] | select(.kind == "unindexed") | .name] == ["code/plain"]' "$HOME.json" >/dev/null
+    diff -r "$HOME.before" "$HOME"
+    printf 'invalid row\nFILE\t~/extra\n' >> "$HOME/.projects"
+    printf 'bad root\n' >> "$HOME/.config/p/roots.tsv"
+    result=0
+    p doctor --json > "$HOME.json" || result=$?
+    test "$result" = 1
+    jq -e '([.findings[] | select(.kind == "invalid_index")] | length) == 2 and
+        any(.findings[]; .kind == "invalid_roots") and any(.findings[]; .kind == "missing")' "$HOME.json" >/dev/null
+)
+echo "Doctor checks passed."
+
 rmdir "$HOME/Space & Quotes"
 expect_failure 1 p path spacequotes
 if p check > /dev/null 2>&1; then exit 1; fi

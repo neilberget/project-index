@@ -1,4 +1,5 @@
 //! Build with rustc --edition=2021 -O p.rs. Requires Rust 1.89+ for File::lock.
+mod doctor;
 mod picker;
 
 use std::collections::HashSet;
@@ -24,6 +25,7 @@ p — project shortcuts for Fish, Zsh and scripts
   p rm <name>              Forget an exact name, leaving the directory alone
   p scan [--dry-run]       Discover new projects under the local project roots
   p check                  Check every indexed directory
+  p doctor [--verbose|--json]  Audit shortcuts, scan roots and history without writing
 
 ~/.projects holds tab-separated names, directories and optional descriptions.
 Use --desc 'Short description' with add or register to search by purpose.
@@ -37,7 +39,8 @@ The standalone executable also prints the directory for p QUERY.";
 const HEADER: &str =
     "# name<TAB>directory[<TAB>description]    |    p --help    |    p add NAME [DIR]    |    p find QUERY\n";
 const COMMANDS: &[&str] = &[
-    "add", "register", "describe", "rm", "path", "check", "find", "ls", "list", "scan", "help",
+    "add", "register", "describe", "rm", "path", "check", "doctor", "find", "ls", "list", "scan",
+    "help",
 ];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -89,12 +92,12 @@ fn valid(s: &str) -> bool {
     !s.is_empty() && !s.chars().any(char::is_control)
 }
 
-fn parse(home: &Path, text: &str) -> io::Result<Vec<Entry>> {
-    let mut entries = Vec::new();
+// Normal commands fail on the first bad row. Doctor can report them all.
+fn index_rows<'a>(home: &'a Path, text: &'a str) -> impl Iterator<Item = io::Result<Entry>> + 'a {
     let mut seen = HashSet::new();
-    for (i, line) in text.lines().enumerate() {
+    text.lines().enumerate().filter_map(move |(i, line)| {
         if line.starts_with('#') || line.trim().is_empty() {
-            continue;
+            return None;
         }
         let (name, value) = line.split_once('\t').unwrap_or_default();
         let (value, description) = value.split_once('\t').unwrap_or((value, ""));
@@ -103,20 +106,28 @@ fn parse(home: &Path, text: &str) -> io::Result<Vec<Entry>> {
             || !valid(value)
             || description.chars().any(char::is_control)
             || !path.is_absolute()
-            || !seen.insert(name.to_lowercase())
         {
-            return Err(invalid(format!(
-                "invalid or duplicate entry in ~/.projects on line {}",
+            return Some(Err(invalid(format!(
+                "invalid ~/.projects line {}. Expected name<TAB>path[<TAB>description]",
                 i + 1
-            )));
+            ))));
         }
-        entries.push(Entry {
+        if !seen.insert(name.to_lowercase()) {
+            return Some(Err(invalid(format!(
+                "duplicate shortcut {name:?} on ~/.projects line {}",
+                i + 1
+            ))));
+        }
+        Some(Ok(Entry {
             name: name.into(),
             path,
             description: description.to_owned(),
-        });
-    }
-    Ok(entries)
+        }))
+    })
+}
+
+fn parse(home: &Path, text: &str) -> io::Result<Vec<Entry>> {
+    index_rows(home, text).collect()
 }
 
 fn key(s: &str) -> String {
@@ -355,8 +366,10 @@ struct Root {
     marker: Option<String>,
 }
 
+const ROOTS_FILE: &str = ".config/p/roots.tsv";
+
 fn roots(home: &Path) -> io::Result<Vec<Root>> {
-    let text = match fs::read_to_string(home.join(".config/p/roots.tsv")) {
+    let text = match fs::read_to_string(home.join(ROOTS_FILE)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => DEFAULT_ROOTS.to_owned(),
         result => result?,
     };
@@ -367,7 +380,8 @@ fn roots(home: &Path) -> io::Result<Vec<Root>> {
         }
         let mut fields = line.split('\t');
         let group = fields.next().unwrap();
-        let path = expand(home, fields.next().unwrap_or_default());
+        let raw_path = fields.next().unwrap_or_default();
+        let path = expand(home, raw_path);
         let skip = fields
             .next()
             .unwrap_or_default()
@@ -375,7 +389,11 @@ fn roots(home: &Path) -> io::Result<Vec<Root>> {
             .map(String::from)
             .collect();
         let marker = fields.next().filter(|s| !s.is_empty()).map(String::from);
-        if !path.is_absolute() || !valid(group.trim_start_matches('=')) || fields.next().is_some() {
+        if !path.is_absolute()
+            || !valid(group.trim_start_matches('='))
+            || !valid(raw_path)
+            || fields.next().is_some()
+        {
             return Err(invalid(format!(
                 "invalid ~/.config/p/roots.tsv line {}",
                 i + 1
@@ -392,38 +410,42 @@ fn roots(home: &Path) -> io::Result<Vec<Root>> {
 }
 
 // Visit immediate children only. An =name rule is a shortcut to the root itself.
+fn scan_root(root: &Root) -> io::Result<Vec<Entry>> {
+    let mut items = Vec::new();
+    if let Some(name) = root.group.strip_prefix('=') {
+        return Ok(vec![Entry::new(name.into(), root.path.clone())]);
+    }
+    for child in fs::read_dir(&root.path)? {
+        let child = child?;
+        let Ok(base) = child.file_name().into_string() else {
+            continue;
+        };
+        if base.starts_with('.') || root.skip.contains(&base) || !child.file_type()?.is_dir() {
+            continue;
+        }
+        let path = child.path();
+        if path.join(".git").is_file()
+            || root
+                .marker
+                .as_ref()
+                .is_some_and(|marker| !path.join(marker).is_file())
+        {
+            continue;
+        }
+        if fs::read_dir(&path)?
+            .any(|f| f.is_ok_and(|x| !x.file_name().as_encoded_bytes().starts_with(b".")))
+        {
+            items.push(Entry::new(format!("{}/{}", root.group, slug(&path)?), path));
+        }
+    }
+    Ok(items)
+}
+
 fn discover(home: &Path) -> io::Result<Vec<Entry>> {
     let mut items = Vec::new();
     for root in roots(home)? {
-        if !root.path.is_dir() {
-            continue;
-        }
-        if let Some(name) = root.group.strip_prefix('=') {
-            items.push(Entry::new(name.into(), root.path));
-            continue;
-        }
-        for child in fs::read_dir(&root.path)? {
-            let child = child?;
-            let Ok(base) = child.file_name().into_string() else {
-                continue;
-            };
-            if base.starts_with('.') || root.skip.contains(&base) || !child.file_type()?.is_dir() {
-                continue;
-            }
-            let path = child.path();
-            if path.join(".git").is_file()
-                || root
-                    .marker
-                    .as_ref()
-                    .is_some_and(|marker| !path.join(marker).is_file())
-            {
-                continue;
-            }
-            if fs::read_dir(&path)?
-                .any(|f| f.is_ok_and(|x| !x.file_name().as_encoded_bytes().starts_with(b".")))
-            {
-                items.push(Entry::new(format!("{}/{}", root.group, slug(&path)?), path));
-            }
+        if root.path.is_dir() {
+            items.extend(scan_root(&root)?);
         }
     }
     items.sort_by(|a, b| a.name.cmp(&b.name));
@@ -604,6 +626,10 @@ fn describe(home: &Path, index: &Path, args: &[String]) -> io::Result<u8> {
     Ok(0)
 }
 
+fn valid_shortcut(name: &str) -> bool {
+    valid(name) && name.trim() == name && !name.starts_with(['#', '-']) && !COMMANDS.contains(&name)
+}
+
 fn edit(home: &Path, index: &Path, cmd: &str, args: &[String]) -> io::Result<u8> {
     let (positional, desc) = if matches!(cmd, "add" | "register") {
         description_args(args)?
@@ -662,12 +688,7 @@ fn edit(home: &Path, index: &Path, cmd: &str, args: &[String]) -> io::Result<u8>
                 return Ok(0);
             }
         }
-        if !valid(name)
-            || name.trim() != name
-            || name.starts_with(['#', '-'])
-            || COMMANDS.contains(&name.as_str())
-            || !entry.path.to_str().is_some_and(valid)
-        {
+        if !valid_shortcut(name) || !entry.path.to_str().is_some_and(valid) {
             return Err(invalid(format!(
                 "invalid or reserved project name or path: {entry:?}"
             )));
@@ -745,6 +766,7 @@ fn run(args: &[String]) -> io::Result<u8> {
             picker::visited(&home, &rest[0])?;
             return Ok(0);
         }
+        "doctor" => return doctor::run(&home, &index, rest),
         "describe" => return describe(&home, &index, rest),
         "scan" | "add" | "register" | "rm" => return edit(&home, &index, cmd, rest),
         _ => (),

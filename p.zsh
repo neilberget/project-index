@@ -1,6 +1,6 @@
 p() {
     case "${1-}" in
-        add|register|describe|rm|scan|check|list|ls|find|path|help|-*) command p "$@"; return $? ;;
+        add|register|describe|rm|scan|check|doctor|list|ls|find|path|help|-*) command p "$@"; return $? ;;
     esac
     local dest mode=path
     if [[ -o interactive ]]; then

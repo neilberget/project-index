@@ -85,8 +85,37 @@ initials and contiguous name matches rank ahead of description matches.
 | `p list` | Show names, paths and available descriptions |
 | `p rm maps` | Remove only that exact shortcut |
 | `p check` | Report missing directories |
+| `p doctor` | Audit the index, scan roots and picker history |
 | `p scan --dry-run` | Preview new entries without writing the index |
 | `p scan` | Add previously unindexed directories under configured roots |
+
+## Check the index
+
+Run `p doctor` when a jump fails or a new checkout seems to be missing.
+It reads the index, the same folders as `p scan` and your picker history.
+It never edits files, removes shortcuts or changes directory.
+
+```sh
+p doctor             # errors, possible moves and newly discovered projects
+p doctor --verbose   # also show aliases and projects without descriptions
+p doctor --json      # full report for scripts and agents
+```
+
+- **Missing directory** — Check the mount or location first. A new folder
+  with the same normalized folder name is shown as a possible move.
+  Verify the match before updating the path in `~/.projects`. Use
+  `p rm NAME` to forget a shortcut if the project is gone.
+- **Available via p scan** — Preview new shortcuts with `p scan --dry-run`.
+  Use `p register DIR` to add just one.
+- **Shared short name** — Use a full name such as `work/dashboard`. Aliases,
+  ambiguous short names, stale history and missing descriptions are informational.
+  Description coverage counts each directory once, even with several aliases.
+
+JSON includes `ok`, counts and a `findings` array. Each finding has a
+`level` (`error`, `info` or `detail`), `kind`, `name`, `path` and `message`.
+Exit status is 0 with no errors, 1 for problems such as invalid index rows,
+broken paths, unavailable configured roots or scan name conflicts, and 2
+for incorrect usage. Missing default roots are optional.
 
 ## Coding agents
 

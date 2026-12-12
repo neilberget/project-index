@@ -1,7 +1,7 @@
 function p --description 'Jump to an indexed project'
     if set -q argv[1]
         switch $argv[1]
-            case add register describe rm scan check list ls find path help '-*'
+            case add register describe rm scan check doctor list ls find path help '-*'
                 command p $argv
                 return $status
         end
