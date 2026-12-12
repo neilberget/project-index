@@ -9,13 +9,14 @@ set env(TERM) xterm-256color
 log_user 0
 proc see {text} {
     global spawn_id
+    set expect_out(buffer) ""
     expect {
         -exact $text {return}
         timeout {error "Timeout waiting for '$text'. Saw $expect_out(buffer)"}
         eof {error "Shell exited before '$text'. Saw $expect_out(buffer)"}
     }
 }
-proc start {shell query} {
+proc start {shell {query ""}} {
     global spawn_id env
     set env(PICK_QUERY) $query
     # On macOS, restoring canonical mode sets PENDIN until the next read.
@@ -24,7 +25,11 @@ proc start {shell query} {
         spawn -noecho fish --no-config -ic {
             source p.fish
             set before (stty -g)
-            p "$PICK_QUERY"
+            if test -n "$PICK_QUERY"
+                p "$PICK_QUERY"
+            else
+                p
+            end
             set code $status
             echo resume
             head -n 1 >/dev/null
@@ -35,7 +40,7 @@ proc start {shell query} {
         spawn -noecho zsh -fic {
             source p.zsh
             before=$(stty -g)
-            p "$PICK_QUERY"
+            if [[ -n "$PICK_QUERY" ]]; then p "$PICK_QUERY"; else p; fi
             code=$?
             echo resume
             head -n 1 >/dev/null
@@ -118,4 +123,57 @@ highlighted 1 quail
 send -- "q"
 finish 1 [pwd]
 file rename "$env(HOME)/moved" "$env(HOME)/quartz"
+
+# Bare p shows all entries immediately. Typing q is input, and even one
+# remaining match waits for Enter. An invalid search can be edited in place.
+set stty_init "rows 24 columns 100"
+start fish
+see "1/$env(PICKER_LIST_COUNT)  "
+see "Search > "
+send -- "q"
+see "Search > q"
+send -- "u"
+highlighted 1 quartz
+see "Search > qu"
+send -- "ic"
+see "1/1  "
+see "Search > quic"
+send -- "x"
+see "No matches"
+send -- "\033\[B\r\177"
+highlighted 1 quick
+see "Search > quic"
+send -- "\025"
+see "1/$env(PICKER_LIST_COUNT)  "
+send -- "qu"
+see "Search > qu"
+send -- "\033\[B"
+highlighted 2 quail
+send -- "\r"
+finish 0 "$env(HOME)/quail"
+
+# Live and direct picks for the same query share one preference.
+start zsh qu
+highlighted 1 quail
+send -- "\r"
+finish 0 "$env(HOME)/quail"
+
+start zsh
+see "Search > "
+send -- "item1"
+# The fuzzy match item01 follows the three prefix matches.
+see "1/4  "
+see "Search > item1"
+send -- "2"
+highlighted 1 item12
+see "Search > item12"
+send -- "\033"
+finish 1 [pwd]
+
+start zsh
+see "Search > "
+send -- "qua"
+see "Search > qua"
+send -- "\r"
+finish 0 "$env(HOME)/quartz"
 puts "Interactive picker checks passed."

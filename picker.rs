@@ -8,10 +8,9 @@ use std::{env, fs};
 const PICKS: &str = ".local/state/p/picks.tsv";
 const MAX_PICKS: usize = 256;
 
-pub fn choose(home: &Path, query: &str, choices: &mut [&Entry]) -> io::Result<Option<usize>> {
+fn promote(history: &str, query: &str, choices: &mut [&Entry]) {
     // Promote only a current candidate. History never supplies a destination.
     let query = query.trim().to_lowercase();
-    let history = read_index(&home.join(PICKS)).unwrap_or_default();
     if let Some(path) = history
         .lines()
         .filter_map(|line| line.split_once('\t'))
@@ -21,9 +20,13 @@ pub fn choose(home: &Path, query: &str, choices: &mut [&Entry]) -> io::Result<Op
             choices[..=i].rotate_right(1);
         }
     }
+}
 
+pub fn choose(home: &Path, query: &str, choices: &mut Vec<&Entry>) -> io::Result<Option<usize>> {
+    let history = read_index(&home.join(PICKS)).unwrap_or_default();
+    promote(&history, query, choices);
     if let Some(terminal) = Terminal::open() {
-        return terminal.pick(home, choices);
+        return terminal.pick(home, choices, None);
     }
     // Plain terminals still support the original numbered selection.
     for (i, entry) in choices.iter().enumerate() {
@@ -82,7 +85,7 @@ fn stty(args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-struct Terminal {
+pub struct Terminal {
     saved: String,
     height: usize,
     width: usize,
@@ -95,7 +98,7 @@ impl Drop for Terminal {
 }
 
 impl Terminal {
-    fn open() -> Option<Self> {
+    pub fn open() -> Option<Self> {
         if env::var("TERM").as_deref() == Ok("dumb") || !io::stdin().is_terminal() {
             return None;
         }
@@ -127,26 +130,48 @@ impl Terminal {
         Some(terminal)
     }
 
-    fn pick(&self, home: &Path, choices: &[&Entry]) -> io::Result<Option<usize>> {
-        let count = choices.len();
-        let rows = count.min(8).min(self.height - 1);
-        let name_width = choices
-            .iter()
-            .map(|e| e.name.chars().count())
-            .max()
-            .unwrap()
-            .min(self.width / 2);
-        let number_width = count.to_string().len().max(2);
+    pub fn search<'a>(
+        self,
+        home: &Path,
+        entries: &'a [Entry],
+    ) -> io::Result<Option<(&'a Entry, String)>> {
+        let mut search = Search {
+            entries,
+            query: String::new(),
+            history: read_index(&home.join(PICKS)).unwrap_or_default(),
+        };
+        let mut choices = search.results();
+        let selected = self.pick(home, &mut choices, Some(&mut search))?;
+        Ok(selected.map(|i| (choices[i], search.query)))
+    }
+
+    fn pick<'a>(
+        &self,
+        home: &Path,
+        choices: &mut Vec<&'a Entry>,
+        mut search: Option<&mut Search<'a>>,
+    ) -> io::Result<Option<usize>> {
         let mut selected = 0usize;
         let mut first = 0usize;
         let mut digits = String::new();
         let mut input = io::stdin().lock();
         let mut out = io::stderr().lock();
-        let clear = format!("\r\x1b[{rows}A\x1b[J");
         let mut frame = String::new();
         loop {
-            first = first.clamp((selected + 1).saturating_sub(rows), selected);
-            for (i, e) in choices.iter().enumerate().skip(first).take(rows) {
+            let count = choices.len();
+            let live = search.is_some();
+            let rows = count.min(8).min(self.height - 1 - usize::from(live));
+            first = first.clamp((selected + 1).saturating_sub(rows.max(1)), selected);
+            let visible = &choices[first..first + rows];
+            let name_width = visible
+                .iter()
+                .map(|e| e.name.chars().count())
+                .max()
+                .unwrap_or(0)
+                .min(self.width / 2);
+            let number_width = count.to_string().len().max(2);
+            for (offset, e) in visible.iter().enumerate() {
+                let i = first + offset;
                 let marker = if i == selected { ">" } else { " " };
                 let line = format!(
                     "{marker} {:>number_width$}  {:<name_width$}  {}",
@@ -160,7 +185,9 @@ impl Terminal {
                 frame.push_str(clip(&line, self.width - 1));
                 frame.push_str("\x1b[0m\r\n");
             }
-            let prompt = if digits.is_empty() {
+            let prompt = if count == 0 {
+                "No matches  Backspace to edit  Esc cancel".to_owned()
+            } else if digits.is_empty() {
                 format!(
                     "{}/{}  ↑↓ move  Enter open  Esc cancel",
                     selected + 1,
@@ -170,42 +197,97 @@ impl Terminal {
                 format!("Pick {digits}  Enter open  Esc cancel")
             };
             frame.push_str(clip(&prompt, self.width - 1));
+            if let Some(filter) = &search {
+                frame.push_str("\r\nSearch > ");
+                frame.push_str(tail(&filter.query, self.width - 10));
+            }
             out.write_all(frame.as_bytes())?;
             out.flush()?;
 
-            // Clear and redraw in one write, without scrolling the shell.
+            // Clear exactly the previous frame, even as the result count changes.
             frame.clear();
-            frame.push_str(&clear);
-            let key = read_key(&mut input);
+            frame.push_str(&format!("\r\x1b[{}A\x1b[J", rows + usize::from(live)));
+            let key = match read_key(&mut input) {
+                Ok(Key::Char('q')) if !live => Ok(Key::Cancel),
+                Ok(Key::Enter) if count == 0 => continue,
+                other => other,
+            };
             if matches!(key, Ok(Key::Cancel | Key::Enter) | Err(_)) {
-                out.write_all(clear.as_bytes())?;
+                out.write_all(frame.as_bytes())?;
                 out.flush()?;
             }
             match key? {
-                Key::Up => selected = (selected + count - 1) % count,
-                Key::Down => selected = (selected + 1) % count,
+                Key::Up if count > 0 => selected = (selected + count - 1) % count,
+                Key::Down if count > 0 => selected = (selected + 1) % count,
                 Key::Cancel => return Ok(None),
                 Key::Enter if digits.is_empty() => return Ok(Some(selected)),
                 Key::Enter => return Ok(number(&digits, count)),
-                Key::Digit(c) => {
+                Key::Char(c) if !live && c.is_ascii_digit() => {
                     if digits.len() <= number_width {
-                        digits.push(c);
+                        digits.push(c)
                     }
                     if let Some(i) = number(&digits, count) {
                         selected = i
                     }
                     continue;
                 }
-                Key::Backspace => {
+                Key::Backspace if !live => {
                     digits.pop();
                     selected = number(&digits, count).unwrap_or(0);
                     continue;
                 }
-                Key::Ignore => continue,
+                edit => {
+                    let Some(filter) = search.as_mut() else {
+                        continue;
+                    };
+                    match edit {
+                        Key::Char(c) => filter.query.push(c),
+                        Key::Backspace => {
+                            filter.query.pop();
+                        }
+                        Key::Clear => filter.query.clear(),
+                        _ => continue,
+                    }
+                    *choices = filter.results();
+                    selected = 0;
+                    first = 0;
+                }
             }
             digits.clear();
         }
     }
+}
+
+struct Search<'a> {
+    entries: &'a [Entry],
+    query: String,
+    history: String,
+}
+
+impl<'a> Search<'a> {
+    fn results(&self) -> Vec<&'a Entry> {
+        let query = self.query.trim();
+        let mut choices: Vec<_> = super::matches(self.entries, query)
+            .into_iter()
+            .map(|(_, entry)| entry)
+            .collect();
+        if !query.is_empty() {
+            promote(&self.history, query, &mut choices);
+        }
+        choices
+    }
+}
+
+// Keep the end of a long query visible next to the cursor.
+fn tail(s: &str, mut columns: usize) -> &str {
+    for (i, ch) in s.char_indices().rev() {
+        let width = if ch.is_ascii() { 1 } else { 2 };
+        if width > columns {
+            return &s[i + ch.len_utf8()..];
+        }
+        columns -= width;
+    }
+    s
 }
 
 // Reserve two columns for non-ASCII glyphs so wide text cannot wrap the menu.
@@ -225,7 +307,8 @@ enum Key {
     Down,
     Enter,
     Cancel,
-    Digit(char),
+    Char(char),
+    Clear,
     Backspace,
     Ignore,
 }
@@ -235,9 +318,26 @@ fn read_key(input: &mut impl Read) -> io::Result<Key> {
     while input.read(&mut b)? == 0 {}
     Ok(match b[0] {
         b'\r' | b'\n' => Key::Enter,
-        3 | 4 | 26 | b'q' => Key::Cancel,
+        3 | 4 | 26 => Key::Cancel,
+        21 => Key::Clear,
         8 | 127 => Key::Backspace,
-        c @ b'0'..=b'9' => Key::Digit(c.into()),
+        c @ 32..=126 => Key::Char(c.into()),
+        c @ 0xc2..=0xf4 => {
+            let mut bytes = [c; 4];
+            let len = c.leading_ones() as usize;
+            for dst in &mut bytes[1..len] {
+                if input.read(std::slice::from_mut(dst))? == 0 {
+                    return Ok(Key::Ignore);
+                }
+            }
+            match std::str::from_utf8(&bytes[..len])
+                .ok()
+                .and_then(|s| s.chars().next())
+            {
+                Some(ch) if !ch.is_control() => Key::Char(ch),
+                _ => Key::Ignore,
+            }
+        }
         27 => {
             if input.read(&mut b)? == 0 || !matches!(b[0], b'[' | b'O') {
                 return Ok(Key::Cancel);

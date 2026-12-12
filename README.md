@@ -26,6 +26,13 @@ from that directory. The [agent skill](#coding-agents) is optional.
 
 ## Try it
 
+Run **`p`** on its own to browse the whole index. Type to filter matches
+immediately. **Backspace** edits the search and **Ctrl+U** clears it.
+Use **↑** and **↓** to move the highlight, then **Enter** to jump.
+Even a single match waits for Enter. **Esc** or **Ctrl+C** cancels.
+
+You can also start with a query directly.
+
 ```sh
 p add river-atlas ~/Code/river-atlas
 p ra                         # initials
@@ -34,9 +41,9 @@ p find atlas                 # show matches
 p work/dashboard             # pick a specific checkout
 ```
 
-Exact names win. If several directories tie, use **↑** and **↓** to move the
-highlight, then **Enter** to jump. You can also type a number and press
-Enter. **Esc** or **Ctrl+C** cancels without changing directories.
+With `p QUERY`, exact names win. If several directories tie, you can use
+the arrows or type a row number and press Enter. In the live search
+opened by bare `p`, digits are part of your query.
 
 The last directory you chose for that query appears first and highlighted
 next time. For example, choose the second result for `p qu` once, then
@@ -47,7 +54,7 @@ changes the default. Scripts and `p find` keep their original ordering.
 
 | Command | Result |
 | --- | --- |
-| `p` | Prompt for a project in an interactive shell |
+| `p` | Filter all projects as you type in an interactive shell |
 | `p river atl` | Jump using a partial name |
 | `p add` | Register the current directory by its folder name |
 | `p add maps` | Give this directory another shortcut |
@@ -96,8 +103,8 @@ The [installer](install.sh) compiles `~/.local/bin/p` without crate
 dependencies, installs a Fish function and completions, and adds one
 source line to `~/.zshrc` for the Zsh function.
 
-The interactive picker uses `stty` and falls back to a numbered prompt
-on basic terminals. It remembers up to 256 recent queries in
+The interactive picker uses `stty` and falls back to line input and
+numbered choices on basic terminals. It remembers up to 256 recent queries in
 `~/.local/state/p/picks.tsv`. Delete that file to reset your picks.
 Only interactive choices update it. `p path` still reports ambiguous names.
 
@@ -133,4 +140,4 @@ project anywhere.
 Run `sh test.sh` with Fish, Zsh, jq and Expect installed. The suite uses a
 temporary home to test lookups, concurrent writers, skill installation and
 project registration. It runs both shells in a pseudo-terminal to check
-navigation, remembered choices, cancellation and terminal restoration.
+live search, navigation, remembered choices, cancellation and terminal restoration.

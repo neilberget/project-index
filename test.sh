@@ -94,7 +94,7 @@ for name in quail quick quartz item01 item02 item03 item04 item05 item06 item07 
     p add "$name" "$HOME/$name" > /dev/null
 done
 cp "$HOME/.projects" "$HOME/before-picker"
-PICKER_TEST_HOME="$HOME" expect -f test-picker.exp
+PICKER_LIST_COUNT="$(p list | wc -l | tr -d ' ')" PICKER_TEST_HOME="$HOME" expect -f test-picker.exp
 cmp "$HOME/before-picker" "$HOME/.projects"
 expect_failure 2 p path qu
 test "$(p find qu --json | jq -r '.[0].name')" = quail

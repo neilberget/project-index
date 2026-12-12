@@ -13,7 +13,7 @@ const HELP: &str = "\
 p — project shortcuts for Fish, Zsh and scripts
 
   p river atl              Jump by name, prefix, initials or letters in order
-  p                        Ask for a project (list all in scripts)
+  p                        Search all projects as you type (list all in scripts)
   p find [words] [--json]  Show matches as name<TAB>path or JSON (also ls, list)
   p path <words>           Print one absolute directory, never prompt
   p add                    Register this directory by its folder name
@@ -26,8 +26,9 @@ p — project shortcuts for Fish, Zsh and scripts
 
 ~/.projects contains one name<TAB>directory per line. Short names work across
 groups. Use work/dashboard or personal/dashboard to specify which one.
-Use ↑/↓ or a number, Enter to open, Esc to cancel. Your last pick for each
-query is highlighted first next time.
+Use ↑/↓ to navigate, Enter to open, Esc to cancel. Backspace edits a live
+search and Ctrl+U clears it. With a query argument, numbers select rows.
+Your last pick for each query is highlighted first next time.
 For agents use p path QUERY. It exits 1 for missing, 2 for ambiguous or invalid.
 The standalone executable also prints the directory for p QUERY.";
 
@@ -219,6 +220,16 @@ fn lookup(home: &Path, entries: &[Entry], mut query: String, prompt: bool) -> io
         if !prompt {
             return Err(invalid("usage: p path QUERY"));
         }
+        if entries.is_empty() {
+            eprintln!("p: no indexed projects. Try p add or p scan.");
+            return Ok(1);
+        }
+        if let Some(terminal) = picker::Terminal::open() {
+            return match terminal.search(home, entries)? {
+                Some((entry, query)) => jump(home, &entry.path, Some(&query)),
+                None => Ok(1),
+            };
+        }
         query = ask("Project? ")?;
         if query.is_empty() {
             return Ok(1);
@@ -249,13 +260,20 @@ fn lookup(home: &Path, entries: &[Entry], mut query: String, prompt: bool) -> io
         };
         index
     };
-    let path = &choices[selected].path;
+    jump(
+        home,
+        &choices[selected].path,
+        (choices.len() > 1).then_some(query.as_str()),
+    )
+}
+
+fn jump(home: &Path, path: &Path, remember: Option<&str>) -> io::Result<u8> {
     if !path.is_dir() {
         eprintln!("p: missing directory: {}", path.display());
         return Ok(1);
     }
-    if choices.len() > 1 {
-        if let Err(err) = picker::remember(home, &query, path) {
+    if let Some(query) = remember {
+        if let Err(err) = picker::remember(home, query, path) {
             eprintln!("p: could not remember this choice: {err}");
         }
     }
