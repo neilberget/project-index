@@ -90,11 +90,20 @@ The README is at https://github.com/neilberget/project-index.
    projects live somewhere else, write ~/.config/p/roots.tsv for those
    folders as the README describes. Preview with p scan --dry-run,
    then run p scan and p doctor.
-6. Test a project jump in a fresh Fish or Zsh session.
+6. Describe each project so I can find it by purpose. p find --json
+   lists every shortcut; leave existing descriptions alone. For the
+   rest, read the project's README, manifest (package.json, Cargo.toml,
+   pyproject.toml and so on) or recent commit messages, then run
+   p describe NAME "...". Write one line of about 3 to 8 words saying
+   what the project does, in words I'd search for, such as "Family
+   meal planner with grocery lists". Don't just repeat the name, and
+   mention the language or framework only when it tells two projects
+   apart. No tabs or secrets. Don't change the projects themselves. If
+   a purpose is unclear, skip that one and tell me which you skipped.
+7. Test a project jump in a fresh Fish or Zsh session, and one search
+   by description with p find.
 
-When you're done, tell me what to restart: shells that were already
-open don't have p yet, and agents only find the skill in a new
-session. Then give me a working p command for one of my projects.
+When you're done, give me a working p command for one of my projects.
 ```
 
 ## Try it
