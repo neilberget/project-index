@@ -1,5 +1,6 @@
 //! Build with rustc --edition=2021 -O p.rs. Requires Rust 1.89+ for File::lock.
 mod doctor;
+mod new;
 mod picker;
 
 use std::collections::HashSet;
@@ -21,6 +22,8 @@ p — project shortcuts for Fish, Zsh and scripts
   p add <name> [dir]       Add a shortcut, defaulting to this directory
   p add ./some-project     Register a directory by its folder name
   p register DIR [NAME]    Ensure a shortcut exists for a project, print name and path
+  p new <name>             Create a project folder where it likely belongs and jump to it
+  p new <name> --in <dir>  Create it in that group or folder without asking
   p describe NAME [TEXT]   Read or change a description (empty text clears it)
   p rm <name>              Forget an exact name, leaving the directory alone
   p scan [--dry-run]       Discover new projects under the local project roots
@@ -39,8 +42,8 @@ The standalone executable also prints the directory for p QUERY.";
 const HEADER: &str =
     "# name<TAB>directory[<TAB>description]    |    p --help    |    p add NAME [DIR]    |    p find QUERY\n";
 const COMMANDS: &[&str] = &[
-    "add", "register", "describe", "rm", "path", "check", "doctor", "find", "ls", "list", "scan",
-    "help",
+    "add", "register", "new", "describe", "rm", "path", "check", "doctor", "find", "ls", "list",
+    "scan", "help",
 ];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -472,11 +475,17 @@ fn registration(home: &Path, args: &[String]) -> io::Result<Entry> {
     }) {
         return Err(invalid("skipping a linked checkout or internal directory"));
     }
-    let name = if let Some(name) = rest.first() {
-        name.clone()
-    } else {
-        let rules = roots(home)?;
-        let base = slug(&path)?;
+    let name = match rest.first() {
+        Some(name) => name.clone(),
+        None => auto_name(&roots(home)?, &path)?,
+    };
+    Ok(Entry::new(name, path))
+}
+
+// The most specific scan root above a directory supplies its group.
+fn auto_name(rules: &[Root], path: &Path) -> io::Result<String> {
+    let base = slug(path)?;
+    Ok(
         if let Some(fixed) = rules
             .iter()
             .find(|r| r.path == path && r.group.starts_with('='))
@@ -490,9 +499,8 @@ fn registration(home: &Path, args: &[String]) -> io::Result<Entry> {
             format!("{}/{base}", root.group)
         } else {
             base
-        }
-    };
-    Ok(Entry::new(name, path))
+        },
+    )
 }
 
 fn addition(home: &Path, args: &[String]) -> io::Result<(Entry, bool)> {
@@ -631,6 +639,12 @@ fn valid_shortcut(name: &str) -> bool {
 }
 
 fn edit(home: &Path, index: &Path, cmd: &str, args: &[String]) -> io::Result<u8> {
+    print!("{}", apply(home, index, cmd, args)?);
+    Ok(0)
+}
+
+// Returns the lines to print, so p new can register without writing to stdout.
+fn apply(home: &Path, index: &Path, cmd: &str, args: &[String]) -> io::Result<String> {
     let (positional, desc) = if matches!(cmd, "add" | "register") {
         description_args(args)?
     } else {
@@ -664,7 +678,7 @@ fn edit(home: &Path, index: &Path, cmd: &str, args: &[String]) -> io::Result<u8>
             .filter(|line| !line.starts_with(&prefix))
             .collect::<String>();
         save(index, &updated)?;
-        return Ok(0);
+        return Ok(String::new());
     }
     let mut added = String::new();
     for mut entry in candidates {
@@ -684,8 +698,7 @@ fn edit(home: &Path, index: &Path, cmd: &str, args: &[String]) -> io::Result<u8>
                         set_description(index, &text, old, value)?;
                     }
                 }
-                println!("{}\t{}", old.name, old.path.display());
-                return Ok(0);
+                return Ok(format!("{}\t{}\n", old.name, old.path.display()));
             }
         }
         if !valid_shortcut(name) || !entry.path.to_str().is_some_and(valid) {
@@ -737,11 +750,9 @@ fn edit(home: &Path, index: &Path, cmd: &str, args: &[String]) -> io::Result<u8>
     }
     if cmd == "register" {
         let e = entries.last().unwrap();
-        println!("{}\t{}", e.name, e.path.display());
-    } else {
-        print!("{added}");
+        added = format!("{}\t{}\n", e.name, e.path.display());
     }
-    Ok(0)
+    Ok(added)
 }
 
 fn read_index(index: &Path) -> io::Result<String> {
@@ -768,6 +779,7 @@ fn run(args: &[String]) -> io::Result<u8> {
         }
         "doctor" => return doctor::run(&home, &index, rest),
         "describe" => return describe(&home, &index, rest),
+        "new" => return new::run(&home, &index, rest),
         "scan" | "add" | "register" | "rm" => return edit(&home, &index, cmd, rest),
         _ => (),
     }

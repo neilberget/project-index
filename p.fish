@@ -10,8 +10,11 @@ function p --description 'Jump to an indexed project'
         return $status
     end
 
+    # p new prints the folder it created. It asks where on its own.
     set -l mode path
-    if status is-interactive
+    if test "$argv[1]" = new
+        set mode
+    else if status is-interactive
         set mode --jump
     end
     set -l dest (command p $mode $argv)

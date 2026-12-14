@@ -36,19 +36,24 @@ your projects. The skill helps your agent index new projects as you go.
 Install Project Index (p) and its companion skill for my user account.
 
 1. Check for Git, Rust 1.89 or newer, and Fish or Zsh. If p is
-   already used for something else, ask before replacing it.
-2. Clone https://github.com/neilberget/project-index.git into
-   ~/Projects/project-index or reuse my existing checkout. Keep it
-   in place because the skill links to it.
-3. From the checkout, run sh install.sh and make sure ~/.local/bin
-   is on my shell's PATH.
-4. Run sh install-skill.sh codex for Codex or sh install-skill.sh claude
-   for Claude Code. If both agents are installed, run both commands.
-5. Run ~/.local/bin/p scan to index my projects. Verify the skill
-   links and test a project jump in a fresh Fish or Zsh session.
+   already a command, alias or function here, ask before replacing it.
+2. Find where I keep my projects. Reuse my project-index checkout if
+   I have one. Otherwise clone
+   https://github.com/neilberget/project-index.git next to my other
+   projects. Keep the checkout in place because the skill links to it.
+3. From the checkout, run sh install.sh. It puts p in ~/.local/bin,
+   so add that folder to my shell's PATH if it isn't there.
+4. Link the skill for each coding agent I use:
+   sh install-skill.sh codex, sh install-skill.sh claude, or both.
+5. p scan looks in ~/Projects, ~/Code and ~/src by default. If my
+   projects live somewhere else, write ~/.config/p/roots.tsv for those
+   folders as the README describes. Preview with p scan --dry-run,
+   then run p scan and p doctor.
+6. Test a project jump in a fresh Fish or Zsh session.
 
-Tell me which sessions to restart and give me a working p command
-for one of my projects.
+When you're done, tell me what to restart: shells that were already
+open don't have p yet, and agents only find the skill in a new
+session. Then give me a working p command for one of my projects.
 ```
 
 ## Try it
@@ -93,6 +98,39 @@ run `p qu` and press Enter to return there. Choosing a different result
 changes the default. If you edit the query, the pick is saved under the
 final search text. Scripts and `p find` keep their original ordering.
 
+## Start a new project
+
+Run **`p new NAME`** to create a project folder in the right place,
+index it and jump there. `p` suggests the scan root around your current
+directory, or the first one in your rules from anywhere else, and lists
+the others.
+
+```text
+$ p new river-atlas
+Where should river-atlas go?
+  1  personal/river-atlas  ~/Projects/river-atlas
+  2  work/river-atlas      ~/Projects/office/river-atlas
+  3  code/river-atlas      ~/Code/river-atlas
+Enter for 1, a number, or another group or folder (q cancels):
+```
+
+Press Enter for the suggestion or type a number. You can also type a
+group such as `work` or any existing folder such as `~/clients/acme`.
+Nothing is created until you answer, and `q` cancels.
+
+```sh
+p new work/river-atlas                 # name the group up front
+p new river-atlas --in ~/clients/acme  # or any existing folder
+p new river atlas --desc "Offline trail atlas"
+```
+
+A group or folder that settles on one place needs no question. Several
+words become one hyphenated folder, so the last line creates
+`river-atlas`. The new shortcut follows the same naming rules as
+`p register`. An existing folder is never touched, and a shortcut that
+already belongs to another project stops the command before anything
+is left behind.
+
 ## Search by purpose
 
 Give a project a short description so you can find it without remembering
@@ -116,6 +154,7 @@ initials and contiguous name matches rank ahead of description matches.
 | --- | --- |
 | `p` | Filter all projects as you type in an interactive shell |
 | `p river atl` | Jump using a partial name |
+| `p new maps` | Create a project folder in a suggested place and jump there |
 | `p add` | Register the current directory by its folder name |
 | `p add maps` | Give this directory another shortcut |
 | `p add maps ~/Code/atlas` | Assign a shortcut to a specific directory |
@@ -187,6 +226,12 @@ Piped `p list` and `p find` output keeps the original two columns, name
 and path. Use `--json` for descriptions. An empty string means the shortcut
 has no description.
 
+`p new NAME --in GROUP_OR_DIR [--desc TEXT]` creates the folder, registers
+it and prints its absolute path. It only asks where when both stdin and
+stderr are terminals. Otherwise it takes the first candidate, so pass
+`--in` or `GROUP/NAME` to choose the place. It exits with status 1 if the
+folder already exists and 2 for invalid input.
+
 `p path` exits with status 1 for a missing project and 2 for ambiguity or
 invalid input. Diagnostics go to stderr. The standalone executable also
 prints the path for `p QUERY`. Only a shell function can change your
@@ -244,4 +289,5 @@ temporary home to test lookups, concurrent writers, skill installation and
 project registration. It runs both shells in a pseudo-terminal to check
 live filtering, recent jumps, description search, remembered choices,
 section navigation, live resizing, narrow and wide layouts and terminal
-restoration.
+restoration. It also runs `p new` in both shells to check the
+suggestion, each way of overriding it and cancelling.

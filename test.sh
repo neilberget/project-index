@@ -37,7 +37,7 @@ expect_failure() {
     expected=$1
     shift
     result=0
-    "$@" > "$HOME/out" 2> "$HOME/err" || result=$?
+    "$@" > "$HOME/out" 2> "$HOME/err" < /dev/null || result=$?
     test "$result" -eq "$expected"
     test ! -s "$HOME/out"
 }
@@ -187,6 +187,56 @@ expect_failure 2 p add doctor "$HOME"
         any(.findings[]; .kind == "invalid_roots") and any(.findings[]; .kind == "missing")' "$HOME.json" >/dev/null
 )
 echo "Doctor checks passed."
+
+# p new creates one folder, indexes it and prints its path. Without a
+# terminal it takes the best guess: the root around the current directory,
+# or else the first rule.
+cp -R "$HOME/.local/state/p" "$HOME/state-before-new"
+test "$(p new Trail Notes < /dev/null 2> "$HOME/err")" = "$HOME/Projects/Trail-Notes"
+grep -q 'created personal/trail-notes in ~/Projects/Trail-Notes' "$HOME/err"
+test "$(p path personal/trail-notes)" = "$HOME/Projects/Trail-Notes"
+test "$(cd "$HOME/Projects/office/dashboard" && p new ledger --desc 'Expense ledger' < /dev/null 2> /dev/null)" = "$HOME/Projects/office/ledger"
+test "$(p describe work/ledger)" = "Expense ledger"
+test "$(cd "$HOME/Projects/office" && p new WORK/tide tables < /dev/null 2> /dev/null)" = "$HOME/Projects/office/tide-tables"
+test "$(p new ledger --in personal < /dev/null 2> "$HOME/err")" = "$HOME/Projects/ledger"
+grep -q 'work/ledger is already at ~/Projects/office/ledger' "$HOME/err"
+expect_failure 2 p path ledger
+# Any existing folder works, including one outside the scan roots.
+test "$(p new almanac --in="$HOME/grove" < /dev/null 2> /dev/null)" = "$HOME/grove/almanac"
+test "$(p path almanac)" = "$HOME/grove/almanac"
+test "$(cd "$HOME/Projects" && p new 'Field Guide' --in office/sub < /dev/null 2> /dev/null)" = "$HOME/Projects/office/sub/Field Guide"
+test "$(p path work/field-guide)" = "$HOME/Projects/office/sub/Field Guide"
+# Refusals create nothing and leave the index alone.
+cp "$HOME/.projects" "$HOME/before-new"
+find "$HOME/Projects" "$HOME/grove" | sort > "$HOME/tree-before"
+expect_failure 1 p new ledger --in work
+grep -q 'already exists' "$HOME/err"
+expect_failure 2 p new
+expect_failure 2 p new --in work
+expect_failure 2 p new nowhere/thing
+expect_failure 2 p new work/thing --in personal
+expect_failure 2 p new thing --in work --in personal
+expect_failure 2 p new thing --in "$HOME/missing"
+expect_failure 2 p new work/sub/thing
+expect_failure 2 p new .hidden
+expect_failure 2 p new thing --force
+expect_failure 2 p new scan --in "$HOME/grove"
+expect_failure 2 p new inside --in "$HOME/Projects/office/dashboard-wt"
+p add personal/taken "$HOME/grove" > /dev/null
+expect_failure 2 p new taken --in personal
+p rm personal/taken
+find "$HOME/Projects" "$HOME/grove" | sort | cmp - "$HOME/tree-before"
+cmp "$HOME/before-new" "$HOME/.projects"
+diff -r "$HOME/state-before-new" "$HOME/.local/state/p"
+# In an interactive shell p new asks where, then changes directory.
+PICKER_TEST_HOME="$HOME" expect -f test-new.exp
+test ! -e "$HOME/Projects/nothing"
+test "$(p path personal/sketchbook)" = "$HOME/Projects/sketchbook"
+test "$(p path work/sketchbook)" = "$HOME/Projects/office/sketchbook"
+test "$(p path herbarium)" = "$HOME/grove/herbarium"
+test "$(p path work/tally)" = "$HOME/Projects/office/tally"
+test "$(head -n 1 "$HOME/.local/state/p/recent")" = "$HOME/Projects/office/tally"
+p check
 
 rmdir "$HOME/Space & Quotes"
 expect_failure 1 p path spacequotes

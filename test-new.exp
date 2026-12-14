@@ -1,0 +1,104 @@
+# Run from test.sh inside the isolated test home. p new prompts on a real
+# PTY while Fish/Zsh captures its stdout to use as the directory.
+if {![info exists env(PICKER_TEST_HOME)] || $env(PICKER_TEST_HOME) ne $env(HOME)} {
+    error "Run this through sh test.sh with its temporary home"
+}
+set timeout 4
+set stty_init "rows 24 columns 100"
+set env(TERM) xterm-256color
+match_max -d 32768
+log_user 0
+proc see {text} {
+    global spawn_id
+    set expect_out(buffer) ""
+    expect {
+        -exact $text {return}
+        timeout {error "Timeout waiting for '$text'. Saw $expect_out(buffer)"}
+        eof {error "Shell exited before '$text'. Saw $expect_out(buffer)"}
+    }
+}
+# Start in dir and run p new with the given words.
+proc start {shell dir words} {
+    global spawn_id env
+    set env(NEW_WORDS) $words
+    cd $dir
+    if {$shell eq "fish"} {
+        spawn -noecho fish --no-config -ic {
+            source $PICKER_SOURCE/p.fish
+            p new (string split ' ' -- $NEW_WORDS)
+            printf "done=%d:%s\n" $status "$PWD"
+        }
+    } else {
+        spawn -noecho zsh -fic {
+            source $PICKER_SOURCE/p.zsh
+            p new ${=NEW_WORDS}
+            printf "done=%d:%s\n" $? "$PWD"
+        }
+    }
+}
+proc finish {code path} {
+    global spawn_id
+    see "done=$code:$path"
+    expect eof
+    if {[lindex [wait] 3] != 0} {error "Shell exited with an error"}
+}
+set env(PICKER_SOURCE) [pwd]
+set home $env(HOME)
+set ask "Enter for 1, a number, or another group or folder (q cancels): "
+
+# Outside every root the first rule is the suggestion. Enter accepts it.
+start fish $home sketchbook
+see "Where should sketchbook go?"
+see "  1  personal/sketchbook  ~/Projects/sketchbook"
+see "  2  work/sketchbook      ~/Projects/office/sketchbook"
+see $ask
+send -- "\r"
+see "p: created personal/sketchbook in ~/Projects/sketchbook"
+finish 0 "$home/Projects/sketchbook"
+
+# Inside a root that root comes first. A number picks another one, and the
+# existing project of the same name is pointed out.
+start zsh "$home/Projects/office/dashboard" sketchbook
+see "p: personal/sketchbook is already at ~/Projects/sketchbook"
+see "  1  work/sketchbook      ~/Projects/office/sketchbook"
+see "  2  personal/sketchbook  ~/Projects/sketchbook"
+see $ask
+send -- "1\r"
+finish 0 "$home/Projects/office/sketchbook"
+
+# A typed folder overrides the list. A wrong one asks again.
+start fish $home herbarium
+see $ask
+send -- "nowhere\r"
+see "p: no project group or folder named \"nowhere\""
+see $ask
+send -- "~/grove\r"
+see "p: created herbarium in ~/grove/herbarium"
+finish 0 "$home/grove/herbarium"
+
+# A typed group with one folder is enough.
+start zsh $home tally
+see $ask
+send -- "work\r"
+finish 0 "$home/Projects/office/tally"
+
+# Cancelling creates nothing and stays put, as does a taken folder.
+start fish $home nothing
+see $ask
+send -- "q\r"
+finish 1 $home
+start zsh $home nothing
+see $ask
+send -- "\004"
+finish 1 $home
+start fish $home sketchbook
+see $ask
+send -- "\r"
+see "p: ~/Projects/sketchbook already exists"
+finish 1 $home
+
+# A group or folder on the command line needs no question.
+start fish $home "work/tide-tables --in personal"
+see "give the group once"
+finish 2 $home
+puts "Interactive p new checks passed."
