@@ -4,7 +4,7 @@ Jump to a local project by name, even if you forget which folder it lives in.
 `p` is a small Rust executable with Fish and Zsh functions, a plain-text index,
 and an optional skill for coding agents.
 
-![The p picker with code/river-atlas selected in Recent, above the personal and work groups](docs/picker.png)
+![A 30-second tour of p: browse projects by group, filter as you type, jump by initials, find a project by its description and create one with p new](docs/demo.gif)
 
 ## Install
 
