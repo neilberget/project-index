@@ -4,7 +4,8 @@ set -eu
 cd "$(dirname "$0")"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
-rustc --edition=2021 -O -D warnings -o "$scratch/p" p.rs
+RUSTFLAGS="-D warnings" cargo build --release --locked --quiet --target-dir "$scratch/target"
+cp "$scratch/target/release/p" "$scratch/p"
 export PATH="$scratch:$PATH"
 HOME="$(cd "$scratch" && pwd -P)"
 export HOME
@@ -58,14 +59,35 @@ for i in 1 2 3 4 5 6 7 8; do
 done
 wait
 test "$(p find alias | wc -l | tr -d ' ')" = 8
-# Skill installation is repeatable, with existing files protected.
-sh install-skill.sh
-sh install-skill.sh
-sh install-skill.sh claude
+p --version | grep -Eq '^p [0-9]+\.[0-9]+\.[0-9]+$'
+# The shell code printed by p init matches the files the shells source.
+p init zsh | cmp - p.zsh
+{ cat p.fish; echo; cat completions.fish; } > "$HOME/fish-init"
+p init fish | cmp - "$HOME/fish-init"
+fish --no-config -c 'p init fish | source; functions -q p; and complete -C "p ini" | grep -q init'
+zsh -f -c 'eval "$(p init zsh)"; whence -w p | grep -q function'
+expect_failure 2 p init bash
+# Skill installation is repeatable and updates earlier installs, with
+# anything else at that path left alone.
+expect_failure 1 p skill install
+mkdir -p "$CODEX_HOME"
+p skill install | grep -q '^Installed'
+p skill install codex | grep -q '^Already up to date'
+p skill install claude codex > "$HOME/out"
+grep -q '^Installed' "$HOME/out"
 cmp skills/project-index/SKILL.md "$CODEX_HOME/skills/project-index/SKILL.md"
 cmp skills/project-index/SKILL.md "$CLAUDE_CONFIG_DIR/skills/project-index/SKILL.md"
+echo stale > "$CLAUDE_CONFIG_DIR/skills/project-index/agents/openai.yaml"
+p skill install claude | grep -q '^Updated'
+cmp skills/project-index/agents/openai.yaml "$CLAUDE_CONFIG_DIR/skills/project-index/agents/openai.yaml"
+rm -rf "$CLAUDE_CONFIG_DIR/skills/project-index"
+ln -s "$PWD/skills/project-index" "$CLAUDE_CONFIG_DIR/skills/project-index"
+p skill install claude | grep -q '^Updated'
+test ! -L "$CLAUDE_CONFIG_DIR/skills/project-index"
 mkdir -p "$HOME/other/skills/project-index"
-(CODEX_HOME="$HOME/other"; export CODEX_HOME; expect_failure 1 sh install-skill.sh)
+(CODEX_HOME="$HOME/other"; export CODEX_HOME; expect_failure 1 p skill install codex)
+expect_failure 2 p skill install cursor
+expect_failure 2 p skill
 # Register exactly one new directory, preserving existing shortcuts.
 new="$HOME/Projects/office/Map Notes"
 mkdir -p "$new" "$HOME/Projects/Map Notes" "$HOME/Projects/office/sub/Map Notes"

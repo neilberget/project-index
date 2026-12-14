@@ -1,0 +1,24 @@
+[package]
+name = "project-index"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"
+description = "Fuzzy project jumps for Fish and Zsh, with a shared index for coding agents"
+repository = "https://github.com/neilberget/project-index"
+homepage = "https://github.com/neilberget/project-index"
+readme = "README.md"
+keywords = ["cli", "fish", "zsh", "projects", "cd"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "p"
+path = "p.rs"
+
+[profile.release]
+strip = true
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"

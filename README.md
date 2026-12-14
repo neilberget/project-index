@@ -6,26 +6,65 @@ and an optional skill for coding agents.
 
 ![The p picker with code/river-atlas selected in Recent, above the personal and work groups](docs/picker.png)
 
-## Quick install
+## Install
 
-You'll need Git, Rust 1.89+ and `~/.local/bin` on your PATH. Check that
-the shortcut `p` is free.
+`p` runs on macOS and Linux with Fish or Zsh. Check that the name `p` is
+free first: `type p` should find nothing.
 
-**Copy this line** and run it in Fish or Zsh from the folder where you
-keep your projects.
+**1. Install the binary.** This downloads a prebuilt `p` into
+`~/.local/bin` and adds that folder to your PATH. Rust isn't needed.
 
 ```sh
-git clone https://github.com/neilberget/project-index.git && cd project-index && sh install.sh && ~/.local/bin/p scan
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/neilberget/project-index/releases/latest/download/project-index-installer.sh | sh
 ```
 
-This creates a `project-index` checkout, installs `p` and indexes projects
-under `~/Projects`, `~/Code` and `~/src` by default. Existing entries are
-preserved. Fish loads the jump command automatically. In Zsh, open a new
-shell or run `source ~/.config/p/p.zsh`.
+**2. Load the shell function.** Only a shell function can change your
+directory, so add the line for your shell to its config and open a new
+terminal.
 
-To update an existing checkout, run `git pull --ff-only && sh install.sh`
-from that directory, then open a new shell to load the updated function.
+```sh
+# Fish, in ~/.config/fish/config.fish
+p init fish | source
+
+# Zsh, in ~/.zshrc
+eval "$(p init zsh)"
+```
+
+**3. Index your projects.**
+
+```sh
+p scan
+```
+
+`p scan` looks one level below `~/Projects`, `~/Code` and `~/src`. If you
+keep projects somewhere else, set your own [scan roots](#local-files) and
+preview with `p scan --dry-run`. Existing entries are always preserved.
 The [agent skill](#coding-agents) is optional.
+
+**Update** by running the install command again. The shell function comes
+from the binary, so a new terminal picks up the new version. If you use
+the agent skill, run `p skill install` again too. `p --version` shows
+what you have.
+
+**Build from source** with Rust 1.89 or newer. This puts `p` in
+`~/.cargo/bin`.
+
+```sh
+cargo install --git https://github.com/neilberget/project-index --locked
+```
+
+To build a checkout into `~/.local/bin` instead, run `sh install.sh` in it.
+
+### Upgrade from an older install
+
+Earlier versions were installed from a checkout with `install.sh`, which
+copied the shell function into `~/.config/fish/functions/p.fish`,
+`~/.config/fish/completions/p.fish` and `~/.config/p/p.zsh` and added a
+"Project shortcuts" source line to `~/.zshrc`. Before you add the
+`p init` line, delete those three files and the two "Project shortcuts"
+lines, or the old function will intercept `p init`. Skills that
+`install-skill.sh` linked are replaced by `p skill install`. Your index
+and history stay as they are.
 
 ## Install with an AI agent
 
@@ -34,18 +73,20 @@ your projects. The skill helps your agent index new projects as you go.
 
 ```text
 Install Project Index (p) and its companion skill for my user account.
+The README is at https://github.com/neilberget/project-index.
 
-1. Check for Git, Rust 1.89 or newer, and Fish or Zsh. If p is
-   already a command, alias or function here, ask before replacing it.
-2. Find where I keep my projects. Reuse my project-index checkout if
-   I have one. Otherwise clone
-   https://github.com/neilberget/project-index.git next to my other
-   projects. Keep the checkout in place because the skill links to it.
-3. From the checkout, run sh install.sh. It puts p in ~/.local/bin,
-   so add that folder to my shell's PATH if it isn't there.
-4. Link the skill for each coding agent I use:
-   sh install-skill.sh codex, sh install-skill.sh claude, or both.
-5. p scan looks in ~/Projects, ~/Code and ~/src by default. If my
+1. If p is already a command, alias or function in my shell, check
+   whether it's an earlier Project Index install. If so, follow the
+   README's "Upgrade from an older install" first. If it's something
+   else, ask me before replacing it.
+2. Install the prebuilt binary, which goes in ~/.local/bin:
+   curl --proto '=https' --tlsv1.2 -LsSf https://github.com/neilberget/project-index/releases/latest/download/project-index-installer.sh | sh
+   If that can't run here and Rust 1.89+ is installed, use
+   cargo install --git https://github.com/neilberget/project-index --locked
+3. Add the line for my shell to its config: p init fish | source in
+   ~/.config/fish/config.fish, or eval "$(p init zsh)" in ~/.zshrc.
+4. Run p skill install to add the skill for Codex and Claude Code.
+5. p scan looks one level below ~/Projects, ~/Code and ~/src. If my
    projects live somewhere else, write ~/.config/p/roots.tsv for those
    folders as the README describes. Preview with p scan --dry-run,
    then run p scan and p doctor.
@@ -163,6 +204,7 @@ initials and contiguous name matches rank ahead of description matches.
 | `p rm maps` | Remove only that exact shortcut |
 | `p check` | Report missing directories |
 | `p doctor` | Audit the index, scan roots and picker history |
+| `p skill install` | Install the agent skill for Codex and Claude Code |
 | `p scan --dry-run` | Preview new entries without writing the index |
 | `p scan` | Add previously unindexed directories under configured roots |
 
@@ -199,15 +241,18 @@ for incorrect usage. Missing default roots are optional.
 The optional [project-index skill](skills/project-index/SKILL.md) instructs
 agents to register lasting projects after creating or cloning them, add
 short descriptions when the purpose is clear, skip temporary worktrees
-and verify the shortcut. Link it for the agents you use.
+and verify the shortcut. Install it for the agents you use.
 
 ```sh
-sh install-skill.sh codex
-sh install-skill.sh claude
+p skill install            # each agent that has a settings folder
+p skill install claude     # or name codex, claude or both
 ```
 
-Keep the checkout in place. The installer links the same skill directory
-into the selected user's skills folder. Start a new agent session for
+The skill is built into `p`, so no checkout is needed. It goes into
+`~/.codex/skills` and `~/.claude/skills`, or under `CODEX_HOME` and
+`CLAUDE_CONFIG_DIR` when they're set. Running it again after an update
+refreshes the skill. It replaces only an earlier copy of this skill,
+never another folder at that path. Start a new agent session for
 discovery. Automatic selection depends on the agent. You can also request
 `$project-index` explicitly in Codex.
 
@@ -239,9 +284,10 @@ current directory.
 
 ## Local files
 
-The [installer](install.sh) compiles `~/.local/bin/p` without crate
-dependencies, installs a Fish function and completions, and adds one
-source line to `~/.zshrc` for the Zsh function.
+`p` is a single executable with no crate dependencies. The installer puts
+it in `~/.local/bin` and adds that folder to your PATH in your shell
+startup files. `p init` prints the Fish function and completions or the
+Zsh function from the binary, so nothing else is copied.
 
 The interactive picker uses `stty` and falls back to line input and
 numbered choices on basic terminals. It keeps two local history files.
@@ -284,10 +330,14 @@ project anywhere.
 
 ## Tests
 
-Run `sh test.sh` with Fish, Zsh, jq and Expect installed. The suite uses a
-temporary home to test lookups, concurrent writers, skill installation and
-project registration. It runs both shells in a pseudo-terminal to check
-live filtering, recent jumps, description search, remembered choices,
-section navigation, live resizing, narrow and wide layouts and terminal
-restoration. It also runs `p new` in both shells to check the
-suggestion, each way of overriding it and cancelling.
+Run `sh test.sh` with Rust, Fish, Zsh, jq and Expect installed. The suite
+uses a temporary home to test lookups, concurrent writers, `p init`, skill
+installation and project registration. It runs both shells in a
+pseudo-terminal to check live filtering, recent jumps, description search,
+remembered choices, section navigation, live resizing, narrow and wide
+layouts and terminal restoration. It also runs `p new` in both shells to
+check the suggestion, each way of overriding it and cancelling.
+
+## License
+
+[MIT](LICENSE)

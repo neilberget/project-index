@@ -1,6 +1,6 @@
 p() {
     case "${1-}" in
-        add|register|describe|rm|scan|check|doctor|list|ls|find|path|help|-*) command p "$@"; return $? ;;
+        add|register|describe|rm|scan|check|doctor|list|ls|find|path|help|init|skill|-*) command p "$@"; return $? ;;
     esac
     # p new prints the folder it created. It asks where on its own.
     local dest mode=path

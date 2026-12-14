@@ -1,7 +1,8 @@
-//! Build with rustc --edition=2021 -O p.rs. Requires Rust 1.89+ for File::lock.
+//! Build with cargo build --release. Requires Rust 1.89+ for File::lock.
 mod doctor;
 mod new;
 mod picker;
+mod setup;
 
 use std::collections::HashSet;
 use std::env;
@@ -29,6 +30,9 @@ p — project shortcuts for Fish, Zsh and scripts
   p scan [--dry-run]       Discover new projects under the local project roots
   p check                  Check every indexed directory
   p doctor [--verbose|--json]  Audit shortcuts, scan roots and history without writing
+  p init fish|zsh          Print the shell function to load from your shell config
+  p skill install [agent]  Install the coding-agent skill for codex, claude or both
+  p --version              Print the version
 
 ~/.projects holds tab-separated names, directories and optional descriptions.
 Use --desc 'Short description' with add or register to search by purpose.
@@ -43,8 +47,12 @@ const HEADER: &str =
     "# name<TAB>directory[<TAB>description]    |    p --help    |    p add NAME [DIR]    |    p find QUERY\n";
 const COMMANDS: &[&str] = &[
     "add", "register", "new", "describe", "rm", "path", "check", "doctor", "find", "ls", "list",
-    "scan", "help",
+    "scan", "help", "init", "skill",
 ];
+const VERSION: &str = match option_env!("CARGO_PKG_VERSION") {
+    Some(v) => v,
+    None => "dev",
+};
 
 #[derive(Debug, PartialEq, Eq)]
 struct Entry {
@@ -773,6 +781,12 @@ fn run(args: &[String]) -> io::Result<u8> {
             println!("{HELP}");
             return Ok(0);
         }
+        "-V" | "--version" => {
+            println!("p {VERSION}");
+            return Ok(0);
+        }
+        "init" => return setup::init(rest),
+        "skill" => return setup::skill(&home, rest),
         "--visited" if rest.len() == 1 => {
             picker::visited(&home, &rest[0])?;
             return Ok(0);

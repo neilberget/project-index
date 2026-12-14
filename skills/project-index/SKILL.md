@@ -31,7 +31,7 @@ it picks the root around the current directory, which may not be what
 the user meant. Use the printed path as `root` and skip the separate
 registration.
 
-If `p` is missing from PATH, try `~/.local/bin/p`. Registration reuses an
+If `p` is missing from PATH, try `~/.local/bin/p` or `~/.cargo/bin/p`. Registration reuses an
 existing name for the same directory or adds one using the local scan
 rules. It prints the name and absolute path separated by a tab.
 
